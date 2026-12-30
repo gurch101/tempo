@@ -4284,6 +4284,21 @@ let calendarShouldScrollToNow = true;
 let calendarEarlyHoursExpanded = false;
 let calendarDialogMode = "create";
 let calendarInteractionActive = false;
+const calendarMobileMedia = window.matchMedia("(max-width: 720px)");
+let calendarMobileWeekday = currentWeekdayMinutesInTimeZone(appTimezone).weekday;
+let calendarCarouselDirection = 0;
+
+function isCalendarMobile() {
+  return calendarMobileMedia.matches;
+}
+
+function setCalendarMobileWeekday(weekday, direction = 0) {
+  const clamped = Math.max(0, Math.min(6, Number(weekday)));
+  if (clamped === calendarMobileWeekday) return;
+  calendarCarouselDirection = direction || Math.sign(clamped - calendarMobileWeekday);
+  calendarMobileWeekday = clamped;
+  renderCalendarWeek();
+}
 
 function invalidateCalendarTimelineCache() {
   calendarTimelineCache.clear();
@@ -4449,6 +4464,15 @@ function openCalendarTaskDialog({ task = null, weekday = null, startMinutes = 54
 function scrollCalendarToCurrentHour(scroller, nowMinutes) {
   if (!scroller) return;
   const applyScroll = () => {
+    if (isCalendarMobile()) {
+      const nowLine = scroller.querySelector(".calendar-now-line");
+      if (nowLine) {
+        const rect = nowLine.getBoundingClientRect();
+        const targetY = Math.max(0, window.scrollY + rect.top - window.innerHeight * 0.35);
+        window.scrollTo({ top: targetY, behavior: "auto" });
+      }
+      return;
+    }
     const viewport = scroller.clientHeight || 680;
     const headerHeight = scroller.querySelector(".calendar-week-header")?.offsetHeight || 44;
     const earlyBarHeight = scroller.querySelector(".calendar-early-hours-bar")?.offsetHeight || 0;
@@ -4545,6 +4569,9 @@ async function loadCalendarTimeline({ append = false, force = false } = {}) {
 
 async function visitCalendar() {
   calendarShouldScrollToNow = true;
+  if (calendarWeekOffset === 0) {
+    calendarMobileWeekday = currentWeekdayMinutesInTimeZone(appTimezone).weekday;
+  }
   if (calendarMode === "timeline") {
     setCalendarMode("timeline");
   } else {
@@ -4632,6 +4659,8 @@ function renderCalendarWeek() {
   renderCalendarWeekSummary(dayStats);
 
   const isCurrentWeek = calendarWeekOffset === 0;
+  const mobile = isCalendarMobile();
+  const visibleWeekdays = mobile ? [calendarMobileWeekday] : [0, 1, 2, 3, 4, 5, 6];
   const previousScrollTop = container.querySelector(".calendar-week-scroll")?.scrollTop;
   const headerHtml = `
     <div class="calendar-week-header">
@@ -4655,6 +4684,26 @@ function renderCalendarWeek() {
     </div>
   `;
 
+  const mobileStripHtml = `
+    <div class="calendar-mobile-strip" role="tablist" aria-label="Select day of week">
+      ${SHORT_WEEKDAY_NAMES.map((dayName, weekday) => {
+        const isToday = isCurrentWeek && weekday === nowInfo.weekday;
+        const isSelected = weekday === calendarMobileWeekday;
+        const stat = dayStats[weekday];
+        const pct = stat.total > 0 ? Math.round((stat.completed / stat.total) * 100) : 0;
+        const isDayComplete = stat.total > 0 && stat.completed === stat.total;
+        const countLabel = stat.total > 0 ? `${stat.completed}/${stat.total}` : "—";
+        return `<button type="button" role="tab" aria-selected="${isSelected}" class="calendar-mobile-day-pill${isToday ? " is-today" : ""}${isSelected ? " is-selected" : ""}" data-calendar-select-day="${weekday}">
+          <span class="calendar-day-head-name">${dayName}</span>
+          <div class="calendar-day-progress">
+            <span class="calendar-day-count${isDayComplete ? " is-complete" : ""}">${countLabel}</span>
+            <span class="calendar-day-bar${isDayComplete ? " is-complete" : ""}" aria-hidden="true"><i style="width:${pct}%"></i></span>
+          </div>
+        </button>`;
+      }).join("")}
+    </div>
+  `;
+
   const earlyCountLabel = earlyTaskCount > 0 ? ` · ${earlyTaskCount} ${earlyTaskCount === 1 ? "task" : "tasks"}` : "";
   const earlyBarHtml = `
     <div class="calendar-early-hours-bar">
@@ -4671,7 +4720,12 @@ function renderCalendarWeek() {
     return `<div class="calendar-hour-label${idx === 0 ? " is-midnight" : ""}" style="top:${top}px">${formatHourLabel(hour)}</div>`;
   }).join("");
 
-  const colsHtml = Array.from({ length: 7 }, (_, weekday) => {
+  const enterAnimClass = mobile && calendarCarouselDirection
+    ? (calendarCarouselDirection > 0 ? " is-carousel-enter-left" : " is-carousel-enter-right")
+    : "";
+  calendarCarouselDirection = 0;
+
+  const colsHtml = visibleWeekdays.map(weekday => {
     const isToday = isCurrentWeek && weekday === nowInfo.weekday;
     const placed = layoutDayTasks(tasksByWeekday[weekday]);
     const nowLine = isToday && nowInfo.minutes >= visibleStart
@@ -4712,12 +4766,13 @@ function renderCalendarWeek() {
         </div>
       `;
     }).join("");
-    return `<div class="calendar-day-col${isToday ? " is-today" : ""}" data-calendar-weekday="${weekday}" style="height:${visibleHeight}px">${nowLine}${tasksHtml}</div>`;
+    return `<div class="calendar-day-col${isToday ? " is-today" : ""}${enterAnimClass}" data-calendar-weekday="${weekday}" style="height:${visibleHeight}px">${nowLine}${tasksHtml}</div>`;
   }).join("");
 
   container.innerHTML = `
     <div class="calendar-week-scroll">
       ${headerHtml}
+      ${mobileStripHtml}
       ${earlyBarHtml}
       <div class="calendar-week-body">
         <div class="calendar-time-gutter" style="height:${visibleHeight}px">${hoursHtml}</div>
@@ -4855,6 +4910,13 @@ function installCalendarInteractions() {
   container.addEventListener("pointerdown", event => {
     if (event.button !== 0) return;
 
+    const dayPill = event.target.closest("[data-calendar-select-day]");
+    if (dayPill) {
+      event.stopPropagation();
+      setCalendarMobileWeekday(Number(dayPill.dataset.calendarSelectDay));
+      return;
+    }
+
     const earlyToggle = event.target.closest("[data-calendar-toggle-early]");
     if (earlyToggle) {
       event.stopPropagation();
@@ -4868,6 +4930,11 @@ function installCalendarInteractions() {
       event.stopPropagation();
       toggleCalendarTaskCompleted(quickCheck.dataset.calendarQuickComplete);
       return;
+    }
+
+    if (isCalendarMobile() && event.pointerType === "touch") {
+      const resizeHandle = event.target.closest("[data-calendar-resize]");
+      if (!resizeHandle) return;
     }
 
     const resizeHandle = event.target.closest("[data-calendar-resize]");
@@ -5090,6 +5157,73 @@ function installCalendarInteractions() {
     calendarInteractionActive = false;
     renderCalendarWeek();
   });
+
+  // Mobile touch carousel swipe (horizontal changes day, vertical scrolls page) and tap-to-open/create
+  let touchGesture = null;
+  container.addEventListener("touchstart", event => {
+    if (!isCalendarMobile() || event.touches.length !== 1) return;
+    if (event.target.closest("[data-calendar-resize], [data-calendar-quick-complete], [data-calendar-toggle-early], [data-calendar-select-day]")) return;
+    const touch = event.touches[0];
+    touchGesture = {
+      id: touch.identifier,
+      startX: touch.clientX,
+      startY: touch.clientY,
+      dx: 0,
+      dy: 0,
+      swiping: false,
+      target: event.target
+    };
+  }, { passive: true });
+
+  container.addEventListener("touchmove", event => {
+    if (!touchGesture) return;
+    const touch = Array.from(event.touches).find(t => t.identifier === touchGesture.id);
+    if (!touch) return;
+    touchGesture.dx = touch.clientX - touchGesture.startX;
+    touchGesture.dy = touch.clientY - touchGesture.startY;
+    if (!touchGesture.swiping && Math.abs(touchGesture.dx) > 14 && Math.abs(touchGesture.dx) > Math.abs(touchGesture.dy) * 1.25) {
+      touchGesture.swiping = true;
+    }
+    if (touchGesture.swiping) event.preventDefault();
+  }, { passive: false });
+
+  container.addEventListener("touchend", event => {
+    if (!touchGesture) return;
+    const touch = Array.from(event.changedTouches).find(t => t.identifier === touchGesture.id);
+    if (!touch) return;
+    const finished = touchGesture;
+    touchGesture = null;
+    const dx = touch.clientX - finished.startX;
+    const dy = touch.clientY - finished.startY;
+    if (finished.swiping && Math.abs(dx) >= 42) {
+      setCalendarMobileWeekday(calendarMobileWeekday + (dx < 0 ? 1 : -1), dx < 0 ? 1 : -1);
+      return;
+    }
+    if (Math.hypot(dx, dy) < 10) {
+      const taskEl = finished.target.closest("[data-calendar-task-id]");
+      if (taskEl) {
+        const task = findCalendarTaskById(taskEl.dataset.calendarTaskId);
+        if (task) openCalendarTaskDialog({ task });
+        return;
+      }
+      const colEl = finished.target.closest(".calendar-day-col");
+      if (colEl) {
+        const visibleStart = calendarVisibleStartMinutes();
+        const rawMinutes = getColumnMinutes(colEl, touch.clientY);
+        const slot = Math.max(visibleStart, Math.min(MINUTES_PER_DAY - SLOT_MINUTES, Math.floor(rawMinutes / SLOT_MINUTES) * SLOT_MINUTES));
+        openCalendarTaskDialog({
+          weekday: Number(colEl.dataset.calendarWeekday),
+          startMinutes: slot,
+          durationMinutes: Math.min(60, MINUTES_PER_DAY - slot)
+        });
+      }
+    }
+  });
+
+  container.addEventListener("touchcancel", () => { touchGesture = null; });
+  calendarMobileMedia.addEventListener("change", () => {
+    if (activeView === "calendarView" && calendarMode === "week") renderCalendarWeek();
+  });
 }
 
 $("#calendarWeekModeTab").addEventListener("click", () => setCalendarMode("week"));
@@ -5098,7 +5232,8 @@ $("#previousCalendarWeek").addEventListener("click", () => loadCalendarWeek(cale
 $("#nextCalendarWeek").addEventListener("click", () => { if (calendarWeekOffset < 0) loadCalendarWeek(calendarWeekOffset + 1); });
 $("#currentCalendarWeek").addEventListener("click", () => loadCalendarWeek(0));
 $("#newCalendarTaskButton").addEventListener("click", () => {
-  openCalendarTaskDialog({ weekday: currentWeekdayMinutesInTimeZone(appTimezone).weekday, startMinutes: 540, durationMinutes: 60 });
+  const defaultDay = isCalendarMobile() ? calendarMobileWeekday : currentWeekdayMinutesInTimeZone(appTimezone).weekday;
+  openCalendarTaskDialog({ weekday: defaultDay, startMinutes: 540, durationMinutes: 60 });
 });
 
 $("#calendarTaskStart").addEventListener("change", () => {
