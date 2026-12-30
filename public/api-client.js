@@ -110,6 +110,18 @@ if (!privateMatch) {
     async getHabitStreaks(date) { return (await request(`/api/habit-streaks?date=${encodeURIComponent(date)}`)).data; },
     async getHabitLogs(from, to) { return (await request(`/api/habit-logs?${new URLSearchParams({ from, to })}`)).data; },
     async getCardio() { return (await request("/api/cardio")).data; },
+    async getCalendarWeek(weekOffset = 0) { return (await request(`/api/calendar${weekOffset ? `?weekOffset=${encodeURIComponent(weekOffset)}` : ""}`)).data; },
+    async getCalendarTimeline({ filter = "all", cursor = null, limit = 50 } = {}) {
+      const params = new URLSearchParams();
+      if (filter && filter !== "all") params.set("filter", filter);
+      if (cursor) params.set("cursor", cursor);
+      if (limit) params.set("limit", String(limit));
+      const query = params.toString();
+      return (await request(`/api/calendar/timeline${query ? `?${query}` : ""}`)).data;
+    },
+    async createCalendarTask(task) { return (await request("/api/calendar/tasks", { method: "POST", body: JSON.stringify(task) })).data; },
+    async updateCalendarTask(id, task) { return (await request(`/api/calendar/tasks/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(task) })).data; },
+    async deleteCalendarTask(id) { return (await request(`/api/calendar/tasks/${encodeURIComponent(id)}`, { method: "DELETE" })).data; },
     async getCardioSession(id) { return (await request(`/api/cardio/sessions/${encodeURIComponent(id)}`)).data; },
     async deleteCardioSession(id) { return (await request(`/api/cardio/sessions/${encodeURIComponent(id)}`, { method: "DELETE" })).data; },
     async setCardioZone2Goal(minutes) { return (await request("/api/cardio/zone-2-goal", { method: "PUT", body: JSON.stringify({ minutes }) })).data; },
@@ -157,7 +169,7 @@ if (!privateMatch) {
     window.__TEMPO_BOOTSTRAP__ = bootstrap;
     window.__TEMPO_INITIAL_STATE__ = initialState;
     window.__TEMPO_PRIVATE_PATH__ = privatePath;
-    await import("./app.js?v=157");
+    await import("./app.js?v=165");
     document.documentElement.classList.remove("is-booting");
   } catch (error) {
     if (shouldReplaceMissingSpace(error.status, privatePath, rememberedPath)) {

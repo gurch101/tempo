@@ -21,7 +21,6 @@
     "cf-typegen": "wrangler types"
   },
   "dependencies": {
-    "d1-admin": "file:../d1-admin",
     "hono": "^4.9.2",
     "qrcode-generator": "^1.4.4",
     "yahoo-finance2": "^4.0.2"

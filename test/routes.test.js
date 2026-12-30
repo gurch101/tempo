@@ -6,6 +6,7 @@ describe("private page routes", () => {
 
   it("maps app pages to stable private-space paths", () => {
     expect(pathForView(base, "timersView")).toBe(base);
+    expect(pathForView(base, "calendarView")).toBe(`${base}/calendar`);
     expect(pathForView(base, "foodLogView")).toBe(`${base}/nutrition`);
     expect(pathForView(base, "foodLibraryView")).toBe(`${base}/nutrition/library`);
     expect(pathForView(base, "allocationLibraryView")).toBe(`${base}/finances/allocation`);
@@ -15,6 +16,7 @@ describe("private page routes", () => {
   });
 
   it("restores page and detail state from paths", () => {
+    expect(routeFromLocation(base, `${base}/calendar`)).toEqual({ viewId: "calendarView", detailId: null });
     expect(routeFromLocation(base, `${base}/finances`)).toEqual({ viewId: "financesView", detailId: null });
     expect(routeFromLocation(base, `${base}/finances/allocation`)).toEqual({ viewId: "allocationLibraryView", detailId: null });
     expect(routeFromLocation(base, `${base}/trends`)).toEqual({ viewId: "trendsView", detailId: null });
@@ -23,6 +25,7 @@ describe("private page routes", () => {
   });
 
   it("converts legacy hashes to their routed pages", () => {
+    expect(routeFromLocation(base, base, "#calendar")).toEqual({ viewId: "calendarView", detailId: null });
     expect(routeFromLocation(base, base, "#nutrition")).toEqual({ viewId: "foodLogView", detailId: null });
     expect(routeFromLocation(base, base, "#cardio-session/42")).toEqual({ viewId: "cardioSessionView", detailId: "42" });
   });

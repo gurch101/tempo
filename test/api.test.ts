@@ -61,7 +61,7 @@ describe("private areas", () => {
   it("uses entity and composite primary keys and has no state JSON column", async () => {
     const schema = await env.DB.prepare("SELECT name, sql FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name != 'd1_migrations'").all<{ name: string; sql: string }>();
     expect(schema.results.length).toBeGreaterThan(15);
-    const entityTables = ["spaces","timers","habits","foods","meals","food_log_entries","workouts","workout_exercises","mesocycles","workout_sessions","session_exercises","exercise_sets","cardio_sessions","sleep_sessions","finance_holdings","finance_allocation_categories","finance_quotes","finance_daily_prices","finance_fx_quotes","finance_daily_fx_rates"];
+    const entityTables = ["spaces","timers","habits","foods","meals","food_log_entries","workouts","workout_exercises","mesocycles","workout_sessions","session_exercises","exercise_sets","cardio_sessions","sleep_sessions","finance_holdings","finance_allocation_categories","finance_quotes","finance_daily_prices","finance_fx_quotes","finance_daily_fx_rates","calendar_tasks","calendar_task_entries","calendar_audit_logs"];
     for (const name of entityTables) expect(schema.results.find(table => table.name === name)!.sql, name).toContain("INTEGER PRIMARY KEY AUTOINCREMENT");
     const compositeTables = ["habit_schedule_days","habit_daily_logs","meal_items","mesocycle_workouts","mesocycle_weeks","session_exercise_allocations","cardio_resting_heart_rates","cardio_daily_steps","cardio_hourly_steps","cardio_daily_zone2","cardio_heart_rate_chunks","cardio_session_exclusions","sleep_stages","space_walkthrough_pages"];
     for (const name of compositeTables) expect(schema.results.find(table => table.name === name)!.sql, name).toContain("PRIMARY KEY (");
@@ -157,6 +157,11 @@ describe("private areas", () => {
     expect(((await dismissed.json()) as any).data.status).toBe("dismissed");
     expect((await SELF.fetch("https://tempo.test/api/walkthrough", { method: "PUT", headers: { "content-type": "application/json", Origin: "https://tempo.test" }, body: JSON.stringify({ status: "completed" }) })).status).toBe(401);
 
+    const calendarTour = await SELF.fetch("https://tempo.test/api/walkthrough/pages/calendar", {
+      method: "PUT", headers: { ...auth(first.key), "content-type": "application/json", Origin: "https://tempo.test" }, body: JSON.stringify({ status: "completed" })
+    });
+    expect(calendarTour.status).toBe(200);
+    expect(await calendarTour.json()).toMatchObject({ data: { page: "calendar", status: "completed" }, revision: firstBootstrap.revision });
     const nutrition = await SELF.fetch("https://tempo.test/api/walkthrough/pages/nutrition", {
       method: "PUT", headers: { ...auth(first.key), "content-type": "application/json", Origin: "https://tempo.test" }, body: JSON.stringify({ status: "completed" })
     });
@@ -167,7 +172,7 @@ describe("private areas", () => {
     });
     expect(invalidPage.status).toBe(404);
     const pageBootstrap = await (await SELF.fetch("https://tempo.test/api/bootstrap", { headers: auth(first.key) })).json() as any;
-    expect(pageBootstrap.data.walkthrough.pages).toEqual({ nutrition: "completed" });
+    expect(pageBootstrap.data.walkthrough.pages).toEqual({ calendar: "completed", nutrition: "completed" });
     const otherBootstrap = await (await SELF.fetch("https://tempo.test/api/bootstrap", { headers: auth(second.key) })).json() as any;
     expect(otherBootstrap.data.walkthrough.pages).toEqual({});
 
@@ -854,5 +859,210 @@ describe("private areas", () => {
     expect(reset.meta.hasHoldings).toBe(true);
 
     expect((await SELF.fetch("https://tempo.test/api/trends?cursor=bad", { headers: auth(key) })).status).toBe(422);
+  });
+});
+
+describe("calendar week tasks and audit timeline", () => {
+  it("creates, moves, resizes, completes, notes, deletes weekday tasks and logs specific dates in timeline", async () => {
+    const { key } = await createArea();
+    const headers = { ...auth(key), "content-type": "application/json", Origin: "https://tempo.test" };
+
+    // Create an elapsed task on Sunday 12:00 AM - 12:15 AM (or earlier in current week)
+    const createRes = await SELF.fetch("https://tempo.test/api/calendar/tasks", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        title: "Deep work",
+        weekday: 0,
+        startMinutes: 0,
+        durationMinutes: 15,
+        color: "#ec5f3e"
+      })
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json() as { data: { task: any; auditEntry: any } }).data;
+    expect(created.task).toMatchObject({
+      title: "Deep work",
+      weekday: 0,
+      startMinutes: 0,
+      durationMinutes: 15,
+      completed: false,
+      note: ""
+    });
+    expect(created.auditEntry.action).toBe("created");
+    expect(created.auditEntry.taskDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+    // Reject non-15-minute increment
+    const invalidRes = await SELF.fetch("https://tempo.test/api/calendar/tasks", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        title: "Bad increment",
+        weekday: 1,
+        startMinutes: 550,
+        durationMinutes: 60
+      })
+    });
+    expect(invalidRes.status).toBe(422);
+
+    // Move task to Sunday 12:15 AM
+    const moveRes = await SELF.fetch(`https://tempo.test/api/calendar/tasks/${created.task.id}`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ weekday: 0, startMinutes: 15, editType: "moved" })
+    });
+    expect(moveRes.status).toBe(200);
+    const moved = (await moveRes.json() as { data: { task: any; auditEntries: any[] } }).data;
+    expect(moved.task).toMatchObject({ weekday: 0, startMinutes: 15, durationMinutes: 15 });
+    expect(moved.auditEntries[0].action).toBe("moved");
+
+    // Resize task to 30 minutes
+    const resizeRes = await SELF.fetch(`https://tempo.test/api/calendar/tasks/${created.task.id}`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ durationMinutes: 30, editType: "resized" })
+    });
+    expect(resizeRes.status).toBe(200);
+    const resized = (await resizeRes.json() as { data: { task: any; auditEntries: any[] } }).data;
+    expect(resized.task.durationMinutes).toBe(30);
+    expect(resized.auditEntries[0].action).toBe("resized");
+
+    // Mark elapsed task completed and add a note
+    const completeRes = await SELF.fetch(`https://tempo.test/api/calendar/tasks/${created.task.id}`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ completed: true, note: "Completed the design spec." })
+    });
+    expect(completeRes.status).toBe(200);
+    const completed = (await completeRes.json() as { data: { task: any; auditEntries: any[] } }).data;
+    expect(completed.task.completed).toBe(true);
+    expect(completed.task.note).toBe("Completed the design spec.");
+    expect(completed.auditEntries.map(e => e.action)).toEqual(["completed", "note_updated"]);
+
+    // Verify weekly schedule read returns weekday tasks without month/date range navigation
+    const weekRes = await SELF.fetch("https://tempo.test/api/calendar", { headers: auth(key) });
+    expect(weekRes.status).toBe(200);
+    const week = (await weekRes.json() as { data: any }).data;
+    expect(week.todayWeekday).toBeGreaterThanOrEqual(0);
+    expect(week.todayWeekday).toBeLessThanOrEqual(6);
+    expect(week.tasks).toHaveLength(1);
+    expect(week.tasks[0]).toMatchObject({ weekday: 0, completed: true, note: "Completed the design spec." });
+
+    // Reject completing a future (non-elapsed) task on Saturday 11:45 PM
+    const futureRes = await SELF.fetch("https://tempo.test/api/calendar/tasks", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ title: "Future task", weekday: 6, startMinutes: 1425, durationMinutes: 15 })
+    });
+    const futureTask = (await futureRes.json() as { data: { task: any } }).data.task;
+    const futureComplete = await SELF.fetch(`https://tempo.test/api/calendar/tasks/${futureTask.id}`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ completed: true })
+    });
+    expect(futureComplete.status).toBe(422);
+
+    // Timeline returns paginated items + accurate counts + server-side filters
+    const timelineRes = await SELF.fetch("https://tempo.test/api/calendar/timeline?limit=2", { headers: auth(key) });
+    expect(timelineRes.status).toBe(200);
+    const timeline = (await timelineRes.json() as { data: any }).data;
+    expect(timeline.counts).toMatchObject({ completedTasks: 1, notedTasks: 1 });
+    expect(timeline.counts.auditLogs).toBeGreaterThanOrEqual(5);
+    expect(timeline.items).toHaveLength(2);
+    expect(timeline.hasMore).toBe(true);
+    expect(timeline.nextCursor).toMatch(/^\d+:[123]:\d+$/);
+
+    // Fetch second page via cursor without overlap
+    const page2Res = await SELF.fetch(`https://tempo.test/api/calendar/timeline?limit=2&cursor=${encodeURIComponent(timeline.nextCursor)}`, { headers: auth(key) });
+    expect(page2Res.status).toBe(200);
+    const page2 = (await page2Res.json() as { data: any }).data;
+    expect(page2.items).toHaveLength(2);
+    const page1Ids = new Set(timeline.items.map((i: any) => i.id));
+    expect(page2.items.every((i: any) => !page1Ids.has(i.id))).toBe(true);
+
+    // Server-side filter=completed returns only completed task entries with specific YYYY-MM-DD date
+    const completedFilterRes = await SELF.fetch("https://tempo.test/api/calendar/timeline?filter=completed", { headers: auth(key) });
+    expect(completedFilterRes.status).toBe(200);
+    const completedFilter = (await completedFilterRes.json() as { data: any }).data;
+    expect(completedFilter.items).toHaveLength(1);
+    expect(completedFilter.items[0].kind).toBe("completed");
+    expect(completedFilter.items[0].taskDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+
+    // Invalid filter / cursor / limit rejected with 422
+    expect((await SELF.fetch("https://tempo.test/api/calendar/timeline?filter=bad", { headers: auth(key) })).status).toBe(422);
+    expect((await SELF.fetch("https://tempo.test/api/calendar/timeline?cursor=bad", { headers: auth(key) })).status).toBe(422);
+    expect((await SELF.fetch("https://tempo.test/api/calendar/timeline?limit=999", { headers: auth(key) })).status).toBe(422);
+
+    // Deleting preserves both audit history and completed/noted history in the timeline
+    const deleteRes = await SELF.fetch(`https://tempo.test/api/calendar/tasks/${created.task.id}`, {
+      method: "DELETE",
+      headers
+    });
+    expect(deleteRes.status).toBe(200);
+    const timelineAfterDelete = (await (await SELF.fetch("https://tempo.test/api/calendar/timeline?filter=audit", { headers: auth(key) })).json() as { data: any }).data;
+    expect(timelineAfterDelete.items[0].action).toBe("deleted");
+    expect(timelineAfterDelete.counts.completedTasks).toBe(1);
+  });
+
+  it("creates independent task instances across selected days and supports moving one or completing previous weeks", async () => {
+    const { key } = await createArea();
+    const headers = { ...auth(key), "content-type": "application/json", Origin: "https://tempo.test" };
+
+    // Create tasks on Sun, Mon, Sat at 12:00 AM - 12:15 AM
+    const createRes = await SELF.fetch("https://tempo.test/api/calendar/tasks", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        title: "Morning stretch",
+        weekdays: [0, 1, 6],
+        startMinutes: 0,
+        durationMinutes: 15,
+        color: "#16a085"
+      })
+    });
+    expect(createRes.status).toBe(201);
+    const created = (await createRes.json() as { data: { tasks: any[]; auditEntries: any[] } }).data;
+    expect(created.tasks.map(t => t.weekday)).toEqual([0, 1, 6]);
+    expect(created.auditEntries).toHaveLength(3);
+
+    const [sunTask, monTask, satTask] = created.tasks;
+
+    // Dragging/moving Monday's instance moves ONLY Monday's task, leaving Sunday and Saturday untouched
+    const moveMon = await SELF.fetch(`https://tempo.test/api/calendar/tasks/${monTask.id}`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ weekday: 2, startMinutes: 60, editType: "moved" })
+    });
+    expect(moveMon.status).toBe(200);
+    const weekAfterMove = (await (await SELF.fetch("https://tempo.test/api/calendar", { headers: auth(key) })).json() as { data: any }).data;
+    expect(weekAfterMove.tasks.map((t: any) => [t.id, t.weekday, t.startMinutes])).toEqual([
+      [sunTask.id, 0, 0],
+      [monTask.id, 2, 60],
+      [satTask.id, 6, 0]
+    ]);
+
+    // Previous week (weekOffset=-1): Saturday's instance is elapsed and can be completed/noted independently
+    const prevWeekRes = await SELF.fetch("https://tempo.test/api/calendar?weekOffset=-1", { headers: auth(key) });
+    expect(prevWeekRes.status).toBe(200);
+    const prevWeek = (await prevWeekRes.json() as { data: any }).data;
+    expect(prevWeek.weekOffset).toBe(-1);
+    expect(prevWeek.isCurrentWeek).toBe(false);
+    expect(prevWeek.tasks.every((t: any) => t.elapsed)).toBe(true);
+
+    const completePrevSat = await SELF.fetch(`https://tempo.test/api/calendar/tasks/${satTask.id}`, {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ weekOffset: -1, completed: true, note: "Logged on Sunday morning" })
+    });
+    expect(completePrevSat.status).toBe(200);
+    const prevSatData = (await completePrevSat.json() as { data: { task: any } }).data.task;
+    expect(prevSatData).toMatchObject({ completed: true, note: "Logged on Sunday morning" });
+
+    // Current week remains unaffected by previous week's Saturday completion
+    const currentWeekAfter = (await (await SELF.fetch("https://tempo.test/api/calendar", { headers: auth(key) })).json() as { data: any }).data;
+    expect(currentWeekAfter.tasks.find((t: any) => t.id === satTask.id)).toMatchObject({ completed: false, note: "" });
+
+    // Forward weekOffset > 0 is rejected
+    expect((await SELF.fetch("https://tempo.test/api/calendar?weekOffset=1", { headers: auth(key) })).status).toBe(422);
   });
 });

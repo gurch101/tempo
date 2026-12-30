@@ -1,5 +1,22 @@
 import { createCalendar } from "./calendar.js";
 import { habitStreak } from "./habit-streak.js?v=2";
+import {
+  buildTimelineItems,
+  clampTaskResizeBottom,
+  clampTaskResizeTop,
+  clampTaskStart,
+  currentWeekdayMinutesInTimeZone,
+  formatDuration,
+  formatHourLabel,
+  formatMinutes12h,
+  formatTimeRange,
+  isWeekdayTaskElapsedClient,
+  layoutDayTasks,
+  MINUTES_PER_DAY,
+  SHORT_WEEKDAY_NAMES,
+  SLOT_MINUTES,
+  WEEKDAY_NAMES
+} from "./calendar-schedule.js?v=2";
 import { liveStepsPace } from "./cardio-metrics.js?v=1";
 import { pathForView, routeFromLocation } from "./routes.js";
 import { mergeSection } from "./state-sections.js?v=1";
@@ -2387,7 +2404,7 @@ function deleteFinanceHolding(row) {
   });
 }
 
-const primaryViewOrder = ["timersView", "foodLogView", "strengthView", "cardioView", "sleepView", "financesView", "trendsView"];
+const primaryViewOrder = ["timersView", "calendarView", "foodLogView", "strengthView", "cardioView", "sleepView", "financesView", "trendsView"];
 const primaryViewParents = { foodLibraryView: "foodLogView", workoutLibraryView: "strengthView", workoutSessionView: "strengthView", cardioSessionView: "cardioView", allocationLibraryView: "financesView" };
 let metroTransitionDirection = 0;
 
@@ -2569,6 +2586,7 @@ function showView(viewId, updateHistory = true) {
   }
   const title = viewId === "timersView" ? "tempo" : `${$("#" + viewId + " h1")?.textContent?.trim() || "tempo"} · tempo`;
   document.title = title;
+  if (viewId === "calendarView") visitCalendar();
   if (viewId === "foodLibraryView") renderFoodLibrary();
   if (viewId === "foodLogView") renderFoodLog();
   if (viewId === "strengthView") renderStrength();
@@ -2616,15 +2634,20 @@ const generalWalkthroughSteps = [
   },
   {
     view: "timersView", target: ".app-nav", title: "Bring the rest of your day together",
-    description: "Use the main navigation for nutrition, strength training, cardio, sleep, and finances. Each area stays inside this same private space."
-  },
-  {
-    view: "settingsView", target: ".settings-share-card", title: "Keep your private link safe",
-    description: "This link is the key to your Tempo space. Save it somewhere secure, or scan the QR code to open the same space on another device."
+    description: "Use the main navigation for calendar, nutrition, strength training, cardio, sleep, and finances. Each area stays inside this same private space."
   }
 ];
 
 const pageWalkthroughs = {
+  calendarView: {
+    page: "calendar",
+    steps: [
+      { view: "calendarView", target: ".calendar-page-heading", title: "Plan your week in 15-minute blocks", description: "Build your Sunday-to-Saturday schedule here. Add tasks with New task, or click and drag directly across any time slot." },
+      { view: "calendarView", target: "#calendarWeekSummary", title: "Track daily and weekly completion", description: "See your weekly completion rate at a glance, alongside per-day progress bars in each column header." },
+      { view: "calendarView", target: "#calendarWeekContainer", title: "Drag to move, resize, and check in", description: "Drag any task to reschedule it or pull its top and bottom edges to resize. Once a task has elapsed, click it to mark it complete or leave a note, and use the week arrows to catch up on previous weeks." },
+      { view: "calendarView", target: "#calendarTimelineModeTab", title: "Browse your full edit and note history", description: "Switch to Timeline anytime to review every calendar edit, completed task, and note with their exact dates." }
+    ]
+  },
   foodLogView: {
     page: "nutrition",
     steps: [
@@ -2669,6 +2692,9 @@ const pageWalkthroughs = {
     steps: [
       { view: "settingsView", target: ".settings-share-card", title: "Open this space on another device", description: "Copy the private URL or scan its QR code, and remember that anyone with this link receives full access to the space." },
       { view: "settingsView", target: "#settingsNutritionGoalCard", title: "Configure your nutrition goal", description: "Set the daily calorie and macro targets used by Nutrition and the progress summaries on Home." },
+      { view: "settingsView", target: "#settingsCardioGoalCard", title: "Set your Zone 2 cardio goal", description: "Choose a weekly target for Moderate-zone treadmill minutes tracked across Cardio and Momentum." },
+      { view: "settingsView", target: "#settingsStepsGoalCard", title: "Set your daily steps goal", description: "Define your daily step target to track hourly walking pace and daily completion in Cardio." },
+      { view: "settingsView", target: "#settingsSleepGoalCard", title: "Configure your sleep goal", description: "Set your target nightly sleep duration and bedtime to measure consistency in Sleep and Momentum." },
       { view: "settingsView", target: "#settingsFinanceCurrencyCard", title: "Choose your portfolio currency", description: "Finances converts supported stocks and cash into this display currency throughout the portfolio." }
     ]
   }
@@ -4242,6 +4268,955 @@ $("#ringsLegend").addEventListener("focusin", event => { const row = event.targe
 $("#ringsLegend").addEventListener("focusout", event => { if (!$("#ringsLegend").contains(event.relatedTarget)) { hoveredRingItemId = null; updateRingHighlight(); } });
 $("#ringsLegend").addEventListener("click", event => { const row = event.target.closest("[data-ring-item-id]"); if (row) { selectedRingItemId = selectedRingItemId === row.dataset.ringItemId ? null : row.dataset.ringItemId; updateRingHighlight(); } });
 window.addEventListener("resize", renderDailyRings);
+
+const CALENDAR_PX_PER_SLOT = 14;
+const CALENDAR_PX_PER_MINUTE = CALENDAR_PX_PER_SLOT / SLOT_MINUTES;
+const CALENDAR_EARLY_END_MINUTES = 6 * 60;
+
+let calendarMode = "week";
+let calendarWeekOffset = 0;
+let calendarWeekData = null;
+let calendarWeekLoading = false;
+const calendarTimelineCache = new Map();
+let calendarTimelineLoading = false;
+let calendarTimelineFilter = "all";
+let calendarShouldScrollToNow = true;
+let calendarEarlyHoursExpanded = false;
+let calendarDialogMode = "create";
+let calendarInteractionActive = false;
+
+function invalidateCalendarTimelineCache() {
+  calendarTimelineCache.clear();
+}
+
+function calendarVisibleStartMinutes() {
+  return calendarEarlyHoursExpanded ? 0 : CALENDAR_EARLY_END_MINUTES;
+}
+
+function formatCalendarWeekOffsetLabel(offset) {
+  if (offset === 0) return "This week";
+  if (offset === -1) return "Last week";
+  return `${Math.abs(offset)} weeks ago`;
+}
+
+function isOccurrenceElapsed(weekday, startMinutes, durationMinutes) {
+  if (calendarWeekOffset < 0) return true;
+  return isWeekdayTaskElapsedClient({ weekday, startMinutes, durationMinutes }, appTimezone);
+}
+
+function updateCalendarWeekToolbar() {
+  const label = $("#calendarWeekOffsetLabel");
+  const nextBtn = $("#nextCalendarWeek");
+  const currentBtn = $("#currentCalendarWeek");
+  if (label) label.textContent = formatCalendarWeekOffsetLabel(calendarWeekOffset);
+  if (nextBtn) nextBtn.disabled = calendarWeekOffset >= 0;
+  if (currentBtn) currentBtn.hidden = calendarWeekOffset === 0;
+}
+
+const calendarAuditLabels = {
+  created: "Created",
+  updated: "Updated",
+  moved: "Moved",
+  resized: "Resized",
+  deleted: "Deleted",
+  completed: "Completed",
+  uncompleted: "Reopened",
+  note_updated: "Note edited",
+  completed_task: "Completed task",
+  task_note: "Task note"
+};
+
+function formatCalendarTimestamp(epochMs) {
+  return new Intl.DateTimeFormat(undefined, {
+    timeZone: appTimezone,
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit"
+  }).format(new Date(epochMs));
+}
+
+function populateCalendarStartOptions(selectedMinutes = 540) {
+  const select = $("#calendarTaskStart");
+  if (!select) return;
+  if (!select.options.length) {
+    const options = [];
+    for (let minutes = CALENDAR_EARLY_END_MINUTES; minutes < MINUTES_PER_DAY; minutes += SLOT_MINUTES) {
+      options.push(`<option value="${minutes}">${formatMinutes12h(minutes)}</option>`);
+    }
+    for (let minutes = 0; minutes < CALENDAR_EARLY_END_MINUTES; minutes += SLOT_MINUTES) {
+      options.push(`<option value="${minutes}">${formatMinutes12h(minutes)}</option>`);
+    }
+    select.innerHTML = options.join("");
+  }
+  select.value = String(selectedMinutes);
+}
+
+function populateCalendarDurationOptions(startMinutes, selectedDuration = 60) {
+  const select = $("#calendarTaskDuration");
+  if (!select) return;
+  const maxDuration = Math.max(SLOT_MINUTES, MINUTES_PER_DAY - Number(startMinutes || 0));
+  const options = [];
+  for (let duration = SLOT_MINUTES; duration <= maxDuration; duration += SLOT_MINUTES) {
+    options.push(`<option value="${duration}">${formatDuration(duration)}</option>`);
+  }
+  select.innerHTML = options.join("");
+  const clamped = Math.min(maxDuration, Math.max(SLOT_MINUTES, Number(selectedDuration) || 60));
+  select.value = String(clamped);
+}
+
+function renderCalendarColorOptions(selectedColor = palette[0]) {
+  const container = $("#calendarTaskColorOptions");
+  if (!container) return;
+  container.innerHTML = palette.map(color => `
+    <label>
+      <input type="radio" name="calendarTaskColor" value="${color}" ${color.toLowerCase() === String(selectedColor).toLowerCase() ? "checked" : ""} />
+      <span style="--swatch:${color}" title="${color}"></span>
+    </label>
+  `).join("");
+}
+
+function setCalendarDialogMode(mode, task = null) {
+  calendarDialogMode = mode;
+  const isReview = mode === "review";
+  const isEdit = mode === "edit";
+  const isCreate = mode === "create";
+
+  $("#calendarTaskReviewSummary").hidden = !isReview;
+  $("#calendarTaskEditFields").hidden = isReview;
+  $("#calendarTaskElapsedSection").hidden = !isReview;
+  $("#switchToEditCalendarTaskButton").hidden = !isReview;
+  $("#deleteCalendarTaskButton").hidden = !isEdit;
+  $("#calendarTaskTitle").required = !isReview;
+
+  if (isReview && task) {
+    $("#calendarTaskDialogTitle").textContent = task.title;
+    $("#calendarTaskReviewDot").style.background = task.color;
+    $("#calendarTaskReviewTime").textContent = `${WEEKDAY_NAMES[task.weekday]} · ${formatTimeRange(task.startMinutes, task.durationMinutes)}`;
+    $("#calendarTaskNotElapsedHint").hidden = true;
+    $("#saveCalendarTaskButton").textContent = "Save";
+  } else if (isEdit) {
+    $("#calendarTaskDialogTitle").textContent = "Edit calendar task";
+    updateCalendarDialogElapsedUI();
+    $("#saveCalendarTaskButton").textContent = "Save changes";
+  } else if (isCreate) {
+    $("#calendarTaskDialogTitle").textContent = "New calendar task";
+    $("#calendarTaskNotElapsedHint").hidden = true;
+    $("#saveCalendarTaskButton").textContent = "Add task";
+  }
+}
+
+function updateCalendarDialogElapsedUI() {
+  if (calendarDialogMode !== "edit") return;
+  const startVal = Number($("#calendarTaskStart").value);
+  const durationVal = Number($("#calendarTaskDuration").value);
+  const selectedDays = $$('input[name="calendarTaskWeekdayOption"]:checked').map(el => Number(el.value));
+  const anyElapsed = selectedDays.some(day =>
+    Number.isInteger(day) && day >= 0 && day <= 6 && isOccurrenceElapsed(day, startVal, durationVal)
+  );
+  $("#calendarTaskNotElapsedHint").hidden = anyElapsed;
+}
+
+function openCalendarTaskDialog({ task = null, weekday = null, startMinutes = 540, durationMinutes = 60 } = {}) {
+  const dialog = $("#calendarTaskDialog");
+  const isExisting = Boolean(task);
+  const taskWeekday = isExisting ? Number(task.weekday) : (weekday ?? currentWeekdayMinutesInTimeZone(appTimezone).weekday);
+
+  $("#editCalendarTaskId").value = isExisting ? String(task.id) : "";
+  $("#calendarTaskTitle").value = isExisting ? task.title : "";
+  $$('input[name="calendarTaskWeekdayOption"]').forEach(box => {
+    box.checked = Number(box.value) === taskWeekday;
+  });
+
+  const start = isExisting ? Number(task.startMinutes) : Number(startMinutes);
+  const duration = isExisting ? Number(task.durationMinutes) : Number(durationMinutes);
+  populateCalendarStartOptions(start);
+  populateCalendarDurationOptions(start, duration);
+  renderCalendarColorOptions(isExisting ? task.color : palette[0]);
+
+  $("#calendarTaskCompleted").checked = isExisting ? Boolean(task.completed) : false;
+  $("#calendarTaskNote").value = isExisting ? (task.note || "") : "";
+  $("#calendarTaskFormError").textContent = "";
+
+  const elapsed = isExisting && isOccurrenceElapsed(taskWeekday, start, duration);
+  setCalendarDialogMode(isExisting ? (elapsed ? "review" : "edit") : "create", task);
+  dialog.showModal();
+  if (calendarDialogMode === "review") $("#calendarTaskNote").focus();
+  else $("#calendarTaskTitle").focus();
+}
+
+function scrollCalendarToCurrentHour(scroller, nowMinutes) {
+  if (!scroller) return;
+  const applyScroll = () => {
+    const viewport = scroller.clientHeight || 680;
+    const headerHeight = scroller.querySelector(".calendar-week-header")?.offsetHeight || 44;
+    const earlyBarHeight = scroller.querySelector(".calendar-early-hours-bar")?.offsetHeight || 0;
+    const visibleGridHeight = Math.max(0, viewport - headerHeight - earlyBarHeight);
+    const visibleStart = calendarVisibleStartMinutes();
+    const currentY = Math.max(0, (nowMinutes - visibleStart) * CALENDAR_PX_PER_MINUTE);
+    const target = Math.max(0, currentY - visibleGridHeight * 0.35);
+    const maxScroll = Math.max(0, scroller.scrollHeight - viewport);
+    scroller.scrollTop = Math.min(target, maxScroll);
+  };
+  applyScroll();
+  requestAnimationFrame(applyScroll);
+}
+
+function setCalendarMode(mode) {
+  const previousMode = calendarMode;
+  calendarMode = mode === "timeline" ? "timeline" : "week";
+  $("#calendarWeekModeTab").setAttribute("aria-selected", String(calendarMode === "week"));
+  $("#calendarTimelineModeTab").setAttribute("aria-selected", String(calendarMode === "timeline"));
+  $("#calendarWeekToolbar").hidden = calendarMode !== "week";
+  $("#calendarWeekSummary").hidden = calendarMode !== "week";
+  $("#calendarWeekContainer").hidden = calendarMode !== "week";
+  $("#calendarTimelineContainer").hidden = calendarMode !== "timeline";
+  if (calendarMode === "week") {
+    updateCalendarWeekToolbar();
+    if (previousMode !== "week") calendarShouldScrollToNow = true;
+    renderCalendarWeek();
+  } else {
+    loadCalendarTimeline();
+  }
+}
+
+async function loadCalendarWeek(offset = calendarWeekOffset) {
+  calendarWeekOffset = Math.min(0, Math.max(-52, Number(offset) || 0));
+  updateCalendarWeekToolbar();
+  calendarWeekLoading = true;
+  if (!calendarWeekData || calendarWeekData.weekOffset !== calendarWeekOffset) {
+    $("#calendarWeekContainer").innerHTML = `<div class="cardio-loading">Loading calendar…</div>`;
+  }
+  try {
+    calendarWeekData = await window.tempoServer.getCalendarWeek(calendarWeekOffset);
+  } catch (error) {
+    toast(error.message || "Could not load calendar.");
+  } finally {
+    calendarWeekLoading = false;
+    if (activeView === "calendarView" && calendarMode === "week") renderCalendarWeek();
+  }
+}
+
+async function loadCalendarTimeline({ append = false, force = false } = {}) {
+  const filter = calendarTimelineFilter;
+  const cached = calendarTimelineCache.get(filter);
+  if (!append && !force && cached) {
+    renderCalendarTimeline();
+    return;
+  }
+  if (append && (!cached?.hasMore || !cached?.nextCursor || calendarTimelineLoading)) return;
+
+  calendarTimelineLoading = true;
+  if (!append) {
+    $("#calendarTimelineList").innerHTML = `<div class="cardio-loading">Loading timeline…</div>`;
+  } else {
+    const moreBtn = $("#calendarTimelineLoadMore");
+    if (moreBtn) { moreBtn.disabled = true; moreBtn.textContent = "Loading…"; }
+  }
+  try {
+    const page = await window.tempoServer.getCalendarTimeline({
+      filter,
+      cursor: append ? cached.nextCursor : null,
+      limit: 50
+    });
+    if (append && cached) {
+      calendarTimelineCache.set(filter, {
+        counts: page.counts,
+        items: [...cached.items, ...page.items],
+        nextCursor: page.nextCursor,
+        hasMore: page.hasMore
+      });
+    } else {
+      calendarTimelineCache.set(filter, {
+        counts: page.counts,
+        items: page.items,
+        nextCursor: page.nextCursor,
+        hasMore: page.hasMore
+      });
+    }
+  } catch (error) {
+    toast(error.message || "Could not load calendar timeline.");
+  } finally {
+    calendarTimelineLoading = false;
+    if (activeView === "calendarView" && calendarMode === "timeline") renderCalendarTimeline();
+  }
+}
+
+async function visitCalendar() {
+  calendarShouldScrollToNow = true;
+  if (calendarMode === "timeline") {
+    setCalendarMode("timeline");
+  } else {
+    setCalendarMode("week");
+    await loadCalendarWeek();
+  }
+}
+
+function renderCalendarWeekSummary(dayStats) {
+  const el = $("#calendarWeekSummary");
+  if (!el) return;
+  const total = dayStats.reduce((sum, d) => sum + d.total, 0);
+  const completed = dayStats.reduce((sum, d) => sum + d.completed, 0);
+  const elapsed = dayStats.reduce((sum, d) => sum + d.elapsed, 0);
+  const pendingElapsed = Math.max(0, elapsed - completed);
+  const upcoming = Math.max(0, total - elapsed);
+  const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+  const isComplete = total > 0 && completed === total;
+  const radius = 28;
+  const circumference = 2 * Math.PI * radius;
+  const dashOffset = circumference * (1 - (total > 0 ? completed / total : 0));
+  const weekLabel = formatCalendarWeekOffsetLabel(calendarWeekOffset).toLowerCase();
+
+  const metaParts = [];
+  if (total === 0) {
+    metaParts.push("<span>No tasks scheduled yet</span>");
+  } else {
+    if (pendingElapsed > 0) metaParts.push(`<span><b>${pendingElapsed}</b> incomplete</span>`);
+    if (upcoming > 0) metaParts.push(`<span><b>${upcoming}</b> upcoming</span>`);
+    if (isComplete) metaParts.push(`<span>All tasks completed</span>`);
+  }
+
+  el.innerHTML = `
+    <div class="calendar-week-ring${isComplete ? " is-complete" : ""}" role="img" aria-label="${pct}% of weekly tasks completed">
+      <svg viewBox="0 0 68 68" aria-hidden="true">
+        <circle class="calendar-week-ring-track" cx="34" cy="34" r="${radius}"></circle>
+        <circle class="calendar-week-ring-fill" cx="34" cy="34" r="${radius}" stroke-dasharray="${circumference.toFixed(2)}" stroke-dashoffset="${dashOffset.toFixed(2)}"></circle>
+      </svg>
+      <strong>${pct}%</strong>
+    </div>
+    <div class="calendar-week-summary-body">
+      <div class="calendar-week-summary-top">
+        <div class="calendar-week-summary-title">
+          <strong>${completed} / ${total}</strong>
+          <span>tasks completed ${weekLabel}</span>
+        </div>
+        <div class="calendar-week-summary-meta">${metaParts.join("")}</div>
+      </div>
+      <div class="calendar-week-progress-track" role="progressbar" aria-label="Weekly task completion" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}">
+        <span class="calendar-week-progress-fill${isComplete ? " is-complete" : ""}" style="width:${pct}%"></span>
+      </div>
+    </div>
+  `;
+}
+
+function renderCalendarWeek() {
+  const container = $("#calendarWeekContainer");
+  if (!container) return;
+  const nowInfo = currentWeekdayMinutesInTimeZone(appTimezone);
+  const visibleStart = calendarVisibleStartMinutes();
+  const visibleHeight = (MINUTES_PER_DAY - visibleStart) * CALENDAR_PX_PER_MINUTE;
+  const startHour = visibleStart / 60;
+  let earlyTaskCount = 0;
+
+  const tasks = calendarWeekData?.tasks || [];
+  const tasksByWeekday = Array.from({ length: 7 }, () => []);
+  const dayStats = Array.from({ length: 7 }, () => ({ total: 0, completed: 0, elapsed: 0 }));
+  for (const task of tasks) {
+    const weekday = Number(task.weekday);
+    const taskEnd = Number(task.startMinutes) + Number(task.durationMinutes);
+    if (weekday >= 0 && weekday <= 6) {
+      const elapsed = isOccurrenceElapsed(weekday, task.startMinutes, task.durationMinutes);
+      dayStats[weekday].total += 1;
+      if (task.completed) dayStats[weekday].completed += 1;
+      if (elapsed) dayStats[weekday].elapsed += 1;
+      if (Number(task.startMinutes) < CALENDAR_EARLY_END_MINUTES) earlyTaskCount += 1;
+      if (taskEnd <= visibleStart) continue;
+      tasksByWeekday[weekday].push({
+        ...task,
+        elapsed
+      });
+    }
+  }
+
+  renderCalendarWeekSummary(dayStats);
+
+  const isCurrentWeek = calendarWeekOffset === 0;
+  const previousScrollTop = container.querySelector(".calendar-week-scroll")?.scrollTop;
+  const headerHtml = `
+    <div class="calendar-week-header">
+      <div class="calendar-gutter-head"></div>
+      ${SHORT_WEEKDAY_NAMES.map((dayName, weekday) => {
+        const isToday = isCurrentWeek && weekday === nowInfo.weekday;
+        const stat = dayStats[weekday];
+        const pct = stat.total > 0 ? Math.round((stat.completed / stat.total) * 100) : 0;
+        const isDayComplete = stat.total > 0 && stat.completed === stat.total;
+        const countLabel = stat.total > 0 ? `${stat.completed}/${stat.total}${isDayComplete ? " ✓" : ""}` : "—";
+        return `<div class="calendar-day-head${isToday ? " is-today" : ""}" title="${stat.completed} of ${stat.total} tasks completed">
+          <div class="calendar-day-head-top">
+            <span class="calendar-day-head-name">${dayName}</span>
+          </div>
+          <div class="calendar-day-progress">
+            <span class="calendar-day-count${isDayComplete ? " is-complete" : ""}">${countLabel}</span>
+            <span class="calendar-day-bar${isDayComplete ? " is-complete" : ""}" aria-hidden="true"><i style="width:${pct}%"></i></span>
+          </div>
+        </div>`;
+      }).join("")}
+    </div>
+  `;
+
+  const earlyCountLabel = earlyTaskCount > 0 ? ` · ${earlyTaskCount} ${earlyTaskCount === 1 ? "task" : "tasks"}` : "";
+  const earlyBarHtml = `
+    <div class="calendar-early-hours-bar">
+      <button type="button" class="calendar-early-hours-toggle" data-calendar-toggle-early aria-expanded="${calendarEarlyHoursExpanded}">
+        <span>${calendarEarlyHoursExpanded ? "12 AM – 6 AM" : `12 AM – 6 AM collapsed${earlyCountLabel}`}</span>
+        <strong>${calendarEarlyHoursExpanded ? "Collapse" : "Show"} ${icon(calendarEarlyHoursExpanded ? "chevron-up" : "chevron-down", calendarEarlyHoursExpanded ? "▲" : "▼")}</strong>
+      </button>
+    </div>
+  `;
+
+  const hoursHtml = Array.from({ length: 24 - startHour }, (_, idx) => {
+    const hour = startHour + idx;
+    const top = (hour * 60 - visibleStart) * CALENDAR_PX_PER_MINUTE;
+    return `<div class="calendar-hour-label${idx === 0 ? " is-midnight" : ""}" style="top:${top}px">${formatHourLabel(hour)}</div>`;
+  }).join("");
+
+  const colsHtml = Array.from({ length: 7 }, (_, weekday) => {
+    const isToday = isCurrentWeek && weekday === nowInfo.weekday;
+    const placed = layoutDayTasks(tasksByWeekday[weekday]);
+    const nowLine = isToday && nowInfo.minutes >= visibleStart
+      ? `<div class="calendar-now-line" style="top:${(nowInfo.minutes - visibleStart) * CALENDAR_PX_PER_MINUTE}px" aria-hidden="true"></div>`
+      : "";
+    const tasksHtml = placed.map(({ task, col, colCount }) => {
+      const clippedStart = Math.max(visibleStart, Number(task.startMinutes));
+      const taskEnd = Number(task.startMinutes) + Number(task.durationMinutes);
+      const visibleDuration = Math.max(SLOT_MINUTES, taskEnd - clippedStart);
+      const top = (clippedStart - visibleStart) * CALENDAR_PX_PER_MINUTE;
+      const height = Math.max(CALENDAR_PX_PER_SLOT, visibleDuration * CALENDAR_PX_PER_MINUTE - 2);
+      const compact = visibleDuration <= 15;
+      const leftPct = (col / colCount) * 100;
+      const widthPct = (1 / colCount) * 100;
+      const classes = [
+        "calendar-task",
+        task.elapsed ? "is-elapsed" : "",
+        task.completed ? "is-completed" : "",
+        compact ? "is-compact" : ""
+      ].filter(Boolean).join(" ");
+      const checkBtn = task.elapsed
+        ? `<button type="button" class="calendar-task-check${task.completed ? " is-checked" : ""}" data-calendar-quick-complete="${task.id}" aria-label="${task.completed ? "Mark as not completed" : "Mark as completed"}" title="${task.completed ? "Completed" : "Mark completed"}">${icon("check", "✓")}</button>`
+        : "";
+      const timeLabel = formatTimeRange(task.startMinutes, task.durationMinutes);
+      const noteBadge = task.note
+        ? `<span class="calendar-task-note-dot" title="${escapeHtml(task.note)}">${icon("sticky-note", "✎")}Note</span>`
+        : "";
+      return `
+        <div class="${classes}" data-calendar-task-id="${task.id}" style="--task-color:${escapeHtml(task.color)};top:${top}px;height:${height}px;left:calc(${leftPct}% + 3px);width:calc(${widthPct}% - 6px)">
+          <div class="calendar-resize-handle is-top" data-calendar-resize="top" title="Drag to change start time"></div>
+          <div class="calendar-task-header">
+            <span class="calendar-task-title">${escapeHtml(task.title)}</span>
+            ${checkBtn}
+          </div>
+          ${compact ? "" : `<span class="calendar-task-time">${timeLabel}</span>`}
+          ${!compact && noteBadge ? `<div class="calendar-task-badges">${noteBadge}</div>` : ""}
+          <div class="calendar-resize-handle is-bottom" data-calendar-resize="bottom" title="Drag to change duration"></div>
+        </div>
+      `;
+    }).join("");
+    return `<div class="calendar-day-col${isToday ? " is-today" : ""}" data-calendar-weekday="${weekday}" style="height:${visibleHeight}px">${nowLine}${tasksHtml}</div>`;
+  }).join("");
+
+  container.innerHTML = `
+    <div class="calendar-week-scroll">
+      ${headerHtml}
+      ${earlyBarHtml}
+      <div class="calendar-week-body">
+        <div class="calendar-time-gutter" style="height:${visibleHeight}px">${hoursHtml}</div>
+        ${colsHtml}
+      </div>
+    </div>
+  `;
+
+  const scroller = container.querySelector(".calendar-week-scroll");
+  if (scroller) {
+    if (calendarShouldScrollToNow) {
+      scrollCalendarToCurrentHour(scroller, nowInfo.minutes);
+      if (!calendarWeekLoading) calendarShouldScrollToNow = false;
+    } else if (Number.isFinite(previousScrollTop)) {
+      scroller.scrollTop = previousScrollTop;
+    }
+  }
+  refreshLucideIcons();
+}
+
+function renderCalendarTimeline() {
+  const statsEl = $("#calendarTimelineStats");
+  const listEl = $("#calendarTimelineList");
+  if (!statsEl || !listEl) return;
+  const data = calendarTimelineCache.get(calendarTimelineFilter) || {
+    counts: { auditLogs: 0, completedTasks: 0, notedTasks: 0 },
+    items: [],
+    hasMore: false
+  };
+  const counts = data.counts || { auditLogs: 0, completedTasks: 0, notedTasks: 0 };
+  statsEl.innerHTML = `
+    <div class="calendar-stat-card"><span>Audit log entries</span><strong>${counts.auditLogs}</strong></div>
+    <div class="calendar-stat-card"><span>Completed tasks</span><strong>${counts.completedTasks}</strong></div>
+    <div class="calendar-stat-card"><span>Tasks with notes</span><strong>${counts.notedTasks}</strong></div>
+  `;
+
+  const items = data.items || [];
+  if (!items.length) {
+    listEl.innerHTML = `
+      <div class="calendar-timeline-empty">
+        <h3>No timeline entries yet</h3>
+        <p>Add, move, resize, complete, or leave notes on calendar tasks to see your full history here.</p>
+      </div>
+    `;
+    return;
+  }
+
+  const loadMoreHtml = data.hasMore
+    ? `<div class="calendar-timeline-more"><button type="button" class="secondary-button" id="calendarTimelineLoadMore">Load more</button></div>`
+    : "";
+
+  listEl.innerHTML = items.map(item => {
+    const label = calendarAuditLabels[item.action] || item.action;
+    const itemClasses = `calendar-timeline-item kind-${item.kind} action-${item.action}`;
+    const dateLabel = validDateKey(item.taskDate)
+      ? formatCalendarDate(item.taskDate, { weekday: "short", month: "short", day: "numeric", year: "numeric" })
+      : item.taskDate;
+    const noteHtml = item.note
+      ? `<div class="calendar-timeline-note">${escapeHtml(item.note)}</div>`
+      : "";
+    return `
+      <article class="${itemClasses}">
+        <div class="calendar-timeline-top">
+          <div class="calendar-timeline-badges">
+            <span class="calendar-timeline-badge">${escapeHtml(label)}</span>
+            <strong>${escapeHtml(item.taskTitle)}</strong>
+          </div>
+          <time class="calendar-timeline-time">${escapeHtml(formatCalendarTimestamp(item.timestamp))}</time>
+        </div>
+        <p class="calendar-timeline-summary">${escapeHtml(item.summary)}</p>
+        <div class="calendar-timeline-meta">
+          <span>${escapeHtml(dateLabel)}</span>
+        </div>
+        ${noteHtml}
+      </article>
+    `;
+  }).join("") + loadMoreHtml;
+}
+
+function findCalendarTaskById(id) {
+  return calendarWeekData?.tasks?.find(item => String(item.id) === String(id)) || null;
+}
+
+function upsertLocalCalendarTask(task) {
+  if (!calendarWeekData) return;
+  const index = calendarWeekData.tasks.findIndex(item => item.id === task.id);
+  if (index >= 0) calendarWeekData.tasks[index] = task;
+  else calendarWeekData.tasks.push(task);
+  invalidateCalendarTimelineCache();
+}
+
+function upsertLocalCalendarTasks(tasks) {
+  if (!calendarWeekData || !Array.isArray(tasks)) return;
+  for (const task of tasks) upsertLocalCalendarTask(task);
+}
+
+async function toggleCalendarTaskCompleted(taskId) {
+  const task = findCalendarTaskById(taskId);
+  if (!task) return;
+  try {
+    const result = await window.tempoServer.updateCalendarTask(task.id, {
+      weekOffset: calendarWeekOffset,
+      completed: !task.completed
+    });
+    upsertLocalCalendarTask(result.task);
+    renderCalendarWeek();
+    toast(result.task.completed ? `Marked "${result.task.title}" as completed.` : `Marked "${result.task.title}" as not completed.`);
+  } catch (error) {
+    toast(error.message || "Could not update task completion.");
+  }
+}
+
+function installCalendarInteractions() {
+  const container = $("#calendarWeekContainer");
+  if (!container) return;
+
+  let activeInteraction = null;
+
+  const getColumnMinutes = (colEl, clientY) => {
+    const rect = colEl.getBoundingClientRect();
+    const y = clientY - rect.top;
+    return calendarVisibleStartMinutes() + y / CALENDAR_PX_PER_MINUTE;
+  };
+
+  const findColumnAtX = clientX => {
+    const cols = $$(".calendar-day-col", container);
+    if (!cols.length) return null;
+    for (const col of cols) {
+      const rect = col.getBoundingClientRect();
+      if (clientX >= rect.left && clientX <= rect.right) return col;
+    }
+    return clientX < cols[0].getBoundingClientRect().left ? cols[0] : cols[cols.length - 1];
+  };
+
+  container.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+
+    const earlyToggle = event.target.closest("[data-calendar-toggle-early]");
+    if (earlyToggle) {
+      event.stopPropagation();
+      calendarEarlyHoursExpanded = !calendarEarlyHoursExpanded;
+      renderCalendarWeek();
+      return;
+    }
+
+    const quickCheck = event.target.closest("[data-calendar-quick-complete]");
+    if (quickCheck) {
+      event.stopPropagation();
+      toggleCalendarTaskCompleted(quickCheck.dataset.calendarQuickComplete);
+      return;
+    }
+
+    const resizeHandle = event.target.closest("[data-calendar-resize]");
+    if (resizeHandle) {
+      const taskEl = resizeHandle.closest("[data-calendar-task-id]");
+      const colEl = resizeHandle.closest(".calendar-day-col");
+      const task = taskEl ? findCalendarTaskById(taskEl.dataset.calendarTaskId) : null;
+      if (!task || !colEl) return;
+      event.preventDefault();
+      event.stopPropagation();
+      taskEl.classList.add("is-resizing");
+      container.setPointerCapture(event.pointerId);
+      calendarInteractionActive = true;
+      activeInteraction = {
+        type: "resize",
+        pointerId: event.pointerId,
+        edge: resizeHandle.dataset.calendarResize,
+        task,
+        taskEl,
+        colEl,
+        nextStart: task.startMinutes,
+        nextDuration: task.durationMinutes
+      };
+      return;
+    }
+
+    const taskEl = event.target.closest("[data-calendar-task-id]");
+    if (taskEl) {
+      const colEl = taskEl.closest(".calendar-day-col");
+      const task = findCalendarTaskById(taskEl.dataset.calendarTaskId);
+      if (!task || !colEl) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const rawMinutes = getColumnMinutes(colEl, event.clientY);
+      container.setPointerCapture(event.pointerId);
+      calendarInteractionActive = true;
+      activeInteraction = {
+        type: "move",
+        pointerId: event.pointerId,
+        task,
+        taskEl,
+        startX: event.clientX,
+        startY: event.clientY,
+        pointerOffsetMinutes: rawMinutes - task.startMinutes,
+        dragging: false,
+        ghostEl: null,
+        targetWeekday: Number(task.weekday),
+        targetStart: task.startMinutes
+      };
+      return;
+    }
+
+    const colEl = event.target.closest(".calendar-day-col");
+    if (colEl) {
+      event.preventDefault();
+      const visibleStart = calendarVisibleStartMinutes();
+      const rawMinutes = getColumnMinutes(colEl, event.clientY);
+      const anchorSlot = Math.max(visibleStart, Math.min(MINUTES_PER_DAY - SLOT_MINUTES, Math.floor(rawMinutes / SLOT_MINUTES) * SLOT_MINUTES));
+      const previewEl = document.createElement("div");
+      previewEl.className = "calendar-slot-preview";
+      previewEl.style.top = `${(anchorSlot - visibleStart) * CALENDAR_PX_PER_MINUTE}px`;
+      previewEl.style.height = `${SLOT_MINUTES * CALENDAR_PX_PER_MINUTE}px`;
+      previewEl.textContent = formatTimeRange(anchorSlot, SLOT_MINUTES);
+      colEl.appendChild(previewEl);
+      container.setPointerCapture(event.pointerId);
+      calendarInteractionActive = true;
+      activeInteraction = {
+        type: "create",
+        pointerId: event.pointerId,
+        colEl,
+        weekday: Number(colEl.dataset.calendarWeekday),
+        anchorSlot,
+        startMinutes: anchorSlot,
+        durationMinutes: SLOT_MINUTES,
+        dragged: false,
+        startY: event.clientY,
+        previewEl
+      };
+    }
+  });
+
+  container.addEventListener("pointermove", event => {
+    if (!activeInteraction || activeInteraction.pointerId !== event.pointerId) return;
+    const visibleStart = calendarVisibleStartMinutes();
+
+    if (activeInteraction.type === "resize") {
+      const rawMinutes = getColumnMinutes(activeInteraction.colEl, event.clientY);
+      const next = activeInteraction.edge === "bottom"
+        ? clampTaskResizeBottom(activeInteraction.task.startMinutes, rawMinutes)
+        : clampTaskResizeTop(activeInteraction.task.startMinutes, activeInteraction.task.durationMinutes, Math.max(visibleStart, rawMinutes));
+      activeInteraction.nextStart = next.startMinutes;
+      activeInteraction.nextDuration = next.durationMinutes;
+      const clippedStart = Math.max(visibleStart, next.startMinutes);
+      const visibleDuration = Math.max(SLOT_MINUTES, next.startMinutes + next.durationMinutes - clippedStart);
+      activeInteraction.taskEl.style.top = `${(clippedStart - visibleStart) * CALENDAR_PX_PER_MINUTE}px`;
+      activeInteraction.taskEl.style.height = `${Math.max(CALENDAR_PX_PER_SLOT, visibleDuration * CALENDAR_PX_PER_MINUTE - 2)}px`;
+      const timeEl = activeInteraction.taskEl.querySelector(".calendar-task-time");
+      if (timeEl) timeEl.textContent = formatTimeRange(next.startMinutes, next.durationMinutes);
+      return;
+    }
+
+    if (activeInteraction.type === "move") {
+      const dist = Math.hypot(event.clientX - activeInteraction.startX, event.clientY - activeInteraction.startY);
+      if (!activeInteraction.dragging && dist < 5) return;
+      if (!activeInteraction.dragging) {
+        activeInteraction.dragging = true;
+        activeInteraction.taskEl.classList.add("is-dragging");
+        const ghost = document.createElement("div");
+        ghost.className = "calendar-drag-ghost";
+        ghost.style.setProperty("--task-color", activeInteraction.task.color);
+        activeInteraction.ghostEl = ghost;
+      }
+      const targetCol = findColumnAtX(event.clientX);
+      if (!targetCol) return;
+      $$(".calendar-day-col.is-drop-target", container).forEach(col => col.classList.remove("is-drop-target"));
+      targetCol.classList.add("is-drop-target");
+      const rawMinutes = getColumnMinutes(targetCol, event.clientY) - activeInteraction.pointerOffsetMinutes;
+      const clampedStart = Math.max(visibleStart, clampTaskStart(rawMinutes, activeInteraction.task.durationMinutes));
+      activeInteraction.targetWeekday = Number(targetCol.dataset.calendarWeekday);
+      activeInteraction.targetStart = clampedStart;
+      if (activeInteraction.ghostEl.parentElement !== targetCol) {
+        targetCol.appendChild(activeInteraction.ghostEl);
+      }
+      activeInteraction.ghostEl.style.top = `${(clampedStart - visibleStart) * CALENDAR_PX_PER_MINUTE}px`;
+      activeInteraction.ghostEl.style.height = `${Math.max(CALENDAR_PX_PER_SLOT, activeInteraction.task.durationMinutes * CALENDAR_PX_PER_MINUTE - 2)}px`;
+      activeInteraction.ghostEl.style.left = "3px";
+      activeInteraction.ghostEl.style.right = "3px";
+      activeInteraction.ghostEl.innerHTML = `${escapeHtml(activeInteraction.task.title)}<small>${formatTimeRange(clampedStart, activeInteraction.task.durationMinutes)}</small>`;
+      return;
+    }
+
+    if (activeInteraction.type === "create") {
+      if (Math.abs(event.clientY - activeInteraction.startY) >= 6) activeInteraction.dragged = true;
+      const rawMinutes = getColumnMinutes(activeInteraction.colEl, event.clientY);
+      const currentSlot = Math.max(visibleStart, Math.min(MINUTES_PER_DAY - SLOT_MINUTES, Math.floor(rawMinutes / SLOT_MINUTES) * SLOT_MINUTES));
+      const start = Math.min(activeInteraction.anchorSlot, currentSlot);
+      const end = Math.min(MINUTES_PER_DAY, Math.max(activeInteraction.anchorSlot, currentSlot) + SLOT_MINUTES);
+      activeInteraction.startMinutes = start;
+      activeInteraction.durationMinutes = Math.max(SLOT_MINUTES, end - start);
+      activeInteraction.previewEl.style.top = `${(start - visibleStart) * CALENDAR_PX_PER_MINUTE}px`;
+      activeInteraction.previewEl.style.height = `${activeInteraction.durationMinutes * CALENDAR_PX_PER_MINUTE}px`;
+      activeInteraction.previewEl.textContent = `${formatTimeRange(start, activeInteraction.durationMinutes)} (${formatDuration(activeInteraction.durationMinutes)})`;
+    }
+  });
+
+  const finishInteraction = async event => {
+    if (!activeInteraction || activeInteraction.pointerId !== event.pointerId) return;
+    const interaction = activeInteraction;
+    activeInteraction = null;
+    calendarInteractionActive = false;
+    try { container.releasePointerCapture(event.pointerId); } catch {}
+
+    if (interaction.type === "resize") {
+      interaction.taskEl.classList.remove("is-resizing");
+      const changed = interaction.nextStart !== interaction.task.startMinutes || interaction.nextDuration !== interaction.task.durationMinutes;
+      if (!changed) { renderCalendarWeek(); return; }
+      try {
+        const result = await window.tempoServer.updateCalendarTask(interaction.task.id, {
+          startMinutes: interaction.nextStart,
+          durationMinutes: interaction.nextDuration,
+          editType: "resized"
+        });
+        upsertLocalCalendarTask(result.task);
+        renderCalendarWeek();
+        toast(`Resized "${result.task.title}" to ${formatDuration(result.task.durationMinutes)}.`);
+      } catch (error) {
+        renderCalendarWeek();
+        toast(error.message || "Could not resize task.");
+      }
+      return;
+    }
+
+    if (interaction.type === "move") {
+      interaction.taskEl.classList.remove("is-dragging");
+      interaction.ghostEl?.remove();
+      $$(".calendar-day-col.is-drop-target", container).forEach(col => col.classList.remove("is-drop-target"));
+      if (!interaction.dragging) {
+        openCalendarTaskDialog({ task: interaction.task });
+        return;
+      }
+      const changed = interaction.targetWeekday !== Number(interaction.task.weekday) || interaction.targetStart !== interaction.task.startMinutes;
+      if (!changed) { renderCalendarWeek(); return; }
+      try {
+        const result = await window.tempoServer.updateCalendarTask(interaction.task.id, {
+          weekday: interaction.targetWeekday,
+          startMinutes: interaction.targetStart,
+          editType: "moved"
+        });
+        upsertLocalCalendarTask(result.task);
+        renderCalendarWeek();
+        toast(`Moved "${result.task.title}" to ${WEEKDAY_NAMES[result.task.weekday]} at ${formatMinutes12h(result.task.startMinutes)}.`);
+      } catch (error) {
+        renderCalendarWeek();
+        toast(error.message || "Could not move task.");
+      }
+      return;
+    }
+
+    if (interaction.type === "create") {
+      interaction.previewEl.remove();
+      const duration = interaction.dragged
+        ? interaction.durationMinutes
+        : Math.min(60, MINUTES_PER_DAY - interaction.startMinutes);
+      openCalendarTaskDialog({
+        weekday: interaction.weekday,
+        startMinutes: interaction.startMinutes,
+        durationMinutes: Math.max(SLOT_MINUTES, duration)
+      });
+    }
+  };
+
+  container.addEventListener("pointerup", finishInteraction);
+  container.addEventListener("pointercancel", event => {
+    if (!activeInteraction || activeInteraction.pointerId !== event.pointerId) return;
+    activeInteraction.taskEl?.classList.remove("is-dragging", "is-resizing");
+    activeInteraction.ghostEl?.remove();
+    activeInteraction.previewEl?.remove();
+    $$(".calendar-day-col.is-drop-target", container).forEach(col => col.classList.remove("is-drop-target"));
+    activeInteraction = null;
+    calendarInteractionActive = false;
+    renderCalendarWeek();
+  });
+}
+
+$("#calendarWeekModeTab").addEventListener("click", () => setCalendarMode("week"));
+$("#calendarTimelineModeTab").addEventListener("click", () => setCalendarMode("timeline"));
+$("#previousCalendarWeek").addEventListener("click", () => loadCalendarWeek(calendarWeekOffset - 1));
+$("#nextCalendarWeek").addEventListener("click", () => { if (calendarWeekOffset < 0) loadCalendarWeek(calendarWeekOffset + 1); });
+$("#currentCalendarWeek").addEventListener("click", () => loadCalendarWeek(0));
+$("#newCalendarTaskButton").addEventListener("click", () => {
+  openCalendarTaskDialog({ weekday: currentWeekdayMinutesInTimeZone(appTimezone).weekday, startMinutes: 540, durationMinutes: 60 });
+});
+
+$("#calendarTaskStart").addEventListener("change", () => {
+  const start = Number($("#calendarTaskStart").value);
+  const currentDuration = Number($("#calendarTaskDuration").value) || 60;
+  populateCalendarDurationOptions(start, currentDuration);
+  updateCalendarDialogElapsedUI();
+});
+$("#calendarTaskDuration").addEventListener("change", updateCalendarDialogElapsedUI);
+$("#calendarTaskWeekdayOptions").addEventListener("change", updateCalendarDialogElapsedUI);
+
+$("#switchToEditCalendarTaskButton").addEventListener("click", () => {
+  const task = findCalendarTaskById($("#editCalendarTaskId").value);
+  setCalendarDialogMode("edit", task);
+  $("#calendarTaskTitle").focus();
+});
+
+$("#calendarTaskForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  const errorEl = $("#calendarTaskFormError");
+  errorEl.textContent = "";
+  const id = $("#editCalendarTaskId").value;
+
+  if (calendarDialogMode === "review" && id) {
+    const payload = {
+      weekOffset: calendarWeekOffset,
+      completed: $("#calendarTaskCompleted").checked,
+      note: $("#calendarTaskNote").value.trim()
+    };
+    try {
+      const result = await window.tempoServer.updateCalendarTask(id, payload);
+      upsertLocalCalendarTask(result.task);
+      $("#calendarTaskDialog").close();
+      if (calendarMode === "timeline") await loadCalendarTimeline();
+      else renderCalendarWeek();
+      toast(`Saved "${result.task.title}".`);
+    } catch (error) {
+      errorEl.textContent = error.message || "Could not save calendar task.";
+    }
+    return;
+  }
+
+  const title = $("#calendarTaskTitle").value.trim();
+  const weekdays = $$('input[name="calendarTaskWeekdayOption"]:checked').map(el => Number(el.value));
+  const startMinutes = Number($("#calendarTaskStart").value);
+  const durationMinutes = Number($("#calendarTaskDuration").value);
+  const color = $('input[name="calendarTaskColor"]:checked', $("#calendarTaskForm"))?.value || palette[0];
+  if (!title) { errorEl.textContent = "Enter a task title."; return; }
+  if (!weekdays.length || weekdays.some(day => !Number.isInteger(day) || day < 0 || day > 6)) {
+    errorEl.textContent = "Select at least one day of the week.";
+    return;
+  }
+
+  const payload = { title, weekdays, weekOffset: calendarWeekOffset, startMinutes, durationMinutes, color };
+
+  try {
+    if (id) {
+      const result = await window.tempoServer.updateCalendarTask(id, payload);
+      upsertLocalCalendarTasks(result.tasks || [result.task]);
+      $("#calendarTaskDialog").close();
+      if (calendarMode === "timeline") await loadCalendarTimeline();
+      else renderCalendarWeek();
+      toast(`Saved "${result.task.title}".`);
+    } else {
+      const result = await window.tempoServer.createCalendarTask(payload);
+      $("#calendarTaskDialog").close();
+      upsertLocalCalendarTasks(result.tasks || [result.task]);
+      if (calendarMode === "timeline") await loadCalendarTimeline();
+      else renderCalendarWeek();
+      toast(result.tasks?.length > 1 ? `Added "${result.task.title}" on ${result.tasks.length} days.` : `Added "${result.task.title}".`);
+    }
+  } catch (error) {
+    errorEl.textContent = error.message || "Could not save calendar task.";
+  }
+});
+
+$("#deleteCalendarTaskButton").addEventListener("click", () => {
+  const id = $("#editCalendarTaskId").value;
+  const task = findCalendarTaskById(id);
+  if (!task) return;
+  $("#calendarTaskDialog").close();
+  openDeleteConfirmation(`Delete "${task.title}"?`, "This removes the task from your calendar and records the deletion in the audit log.", async () => {
+    try {
+      await window.tempoServer.deleteCalendarTask(task.id);
+      if (calendarWeekData) {
+        calendarWeekData.tasks = calendarWeekData.tasks.filter(item => item.id !== task.id);
+      }
+      invalidateCalendarTimelineCache();
+      if (calendarMode === "timeline") await loadCalendarTimeline({ force: true });
+      else renderCalendarWeek();
+      toast(`Deleted "${task.title}".`);
+    } catch (error) {
+      toast(error.message || "Could not delete calendar task.");
+    }
+  });
+});
+
+$$("[data-timeline-filter]").forEach(button => {
+  button.addEventListener("click", () => {
+    calendarTimelineFilter = button.dataset.timelineFilter;
+    $$("[data-timeline-filter]").forEach(tab => tab.setAttribute("aria-selected", String(tab === button)));
+    loadCalendarTimeline();
+  });
+});
+
+$("#calendarTimelineList").addEventListener("click", event => {
+  if (event.target.closest("#calendarTimelineLoadMore")) {
+    loadCalendarTimeline({ append: true });
+  }
+});
+
+setInterval(() => {
+  if (activeView === "calendarView" && calendarMode === "week" && calendarWeekOffset === 0 && !calendarInteractionActive && !calendarWeekLoading && calendarWeekData) {
+    renderCalendarWeek();
+  }
+}, 60_000);
+
+installCalendarInteractions();
 
 async function showRouteFromLocation() {
   const route = routeFromLocation(privateBasePath, location.pathname, location.hash);

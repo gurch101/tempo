@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import type { Context, MiddlewareHandler } from "hono";
-import { createD1Admin } from "d1-admin";
+import { createD1Admin } from "./d1-admin";
 import type { Bindings, SpaceRow, TempoState } from "./types";
 import { validateState } from "./state";
 import { generateAccessKey, sha256 } from "./crypto";
@@ -15,6 +15,7 @@ import { decryptSecret, encryptSecret } from "./secrets";
 import { exchangeAuthorizationCode, GOOGLE_HEALTH_SCOPES, GoogleHealthApiError, importGoogleHealthData, importGoogleSleepData, refreshGoogleAccessToken } from "./google-health";
 import { readTrendDelta } from "./trends";
 import { readHabitStreaks } from "./habit-streaks";
+import { CalendarValidationError, createCalendarTask, deleteCalendarTask, readCalendarTimeline, readCalendarWeek, updateCalendarTask } from "./calendar";
 
 type AppContext = Context<{ Bindings: Bindings }>;
 const app = new Hono<{ Bindings: Bindings }>();
@@ -558,6 +559,70 @@ app.post("/api/finances/refresh", async c => {
   }
 });
 
+app.get("/api/calendar", async c => {
+  try {
+    const weekOffset = c.req.query("weekOffset");
+    const data = await readCalendarWeek(c.env.DB, c.var.space.id, c.var.space.timezone, weekOffset);
+    return c.json({ data, revision: c.var.space.revision });
+  } catch (cause) {
+    if (cause instanceof CalendarValidationError) return error(c, 422, "validation_failed", cause.message, cause.fieldErrors);
+    throw cause;
+  }
+});
+
+app.get("/api/calendar/timeline", async c => {
+  try {
+    const data = await readCalendarTimeline(c.env.DB, c.var.space.id, c.var.space.timezone, {
+      filter: c.req.query("filter"),
+      limit: c.req.query("limit"),
+      cursor: c.req.query("cursor")
+    });
+    return c.json({ data, revision: c.var.space.revision });
+  } catch (cause) {
+    if (cause instanceof CalendarValidationError) return error(c, 422, "validation_failed", cause.message, cause.fieldErrors);
+    throw cause;
+  }
+});
+
+app.post("/api/calendar/tasks", async c => {
+  const body = await c.req.json<Record<string, unknown>>().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return error(c, 422, "validation_failed", "Enter a valid calendar task.");
+  }
+  try {
+    const data = await createCalendarTask(c.env.DB, c.var.space.id, c.var.space.timezone, body);
+    return c.json({ data, revision: c.var.space.revision }, 201);
+  } catch (cause) {
+    if (cause instanceof CalendarValidationError) return error(c, 422, "validation_failed", cause.message, cause.fieldErrors);
+    throw cause;
+  }
+});
+
+app.put("/api/calendar/tasks/:id", async c => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id <= 0) return error(c, 404, "not_found", "Calendar task not found.");
+  const body = await c.req.json<Record<string, unknown>>().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return error(c, 422, "validation_failed", "Enter valid calendar task details.");
+  }
+  try {
+    const data = await updateCalendarTask(c.env.DB, c.var.space.id, c.var.space.timezone, id, body);
+    if (!data) return error(c, 404, "not_found", "Calendar task not found.");
+    return c.json({ data, revision: c.var.space.revision });
+  } catch (cause) {
+    if (cause instanceof CalendarValidationError) return error(c, 422, "validation_failed", cause.message, cause.fieldErrors);
+    throw cause;
+  }
+});
+
+app.delete("/api/calendar/tasks/:id", async c => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id <= 0) return error(c, 404, "not_found", "Calendar task not found.");
+  const data = await deleteCalendarTask(c.env.DB, c.var.space.id, c.var.space.timezone, id);
+  if (!data) return error(c, 404, "not_found", "Calendar task not found.");
+  return c.json({ data, revision: c.var.space.revision });
+});
+
 app.get("/api/bootstrap", async c => {
   const space = c.var.space;
   const [timers, content, walkthroughPages] = await Promise.all([
@@ -570,8 +635,9 @@ app.get("/api/bootstrap", async c => {
       EXISTS(SELECT 1 FROM meals WHERE space_id=? AND deleted_at IS NULL) OR
       EXISTS(SELECT 1 FROM food_log_entries WHERE space_id=?) OR
       EXISTS(SELECT 1 FROM workouts WHERE space_id=? AND deleted_at IS NULL) OR
-      EXISTS(SELECT 1 FROM mesocycles WHERE space_id=? AND deleted_at IS NULL)
-      AS has_data`).bind(...Array(8).fill(space.id)).first<{has_data:number}>(),
+      EXISTS(SELECT 1 FROM mesocycles WHERE space_id=? AND deleted_at IS NULL) OR
+      EXISTS(SELECT 1 FROM calendar_tasks WHERE space_id=?)
+      AS has_data`).bind(...Array(9).fill(space.id)).first<{has_data:number}>(),
     c.env.DB.prepare("SELECT page,status FROM space_walkthrough_pages WHERE space_id=?").bind(space.id).all<{ page: string; status: string }>()
   ]);
   if (reconcileTimers({ timers } as TempoState, Date.now(), space.timezone)) {
@@ -610,7 +676,7 @@ app.post("/api/walkthrough/reset", async c => {
   return c.json({ data: { status: "pending", pages: {} }, revision: c.var.space.revision });
 });
 
-const walkthroughPageNames = new Set(["nutrition", "strength", "cardio", "sleep", "finances", "settings"]);
+const walkthroughPageNames = new Set(["calendar", "nutrition", "strength", "cardio", "sleep", "finances", "settings"]);
 app.put("/api/walkthrough/pages/:page", async c => {
   const page = c.req.param("page");
   if (!walkthroughPageNames.has(page)) return error(c, 404, "not_found", "Walkthrough page not found.");
@@ -833,7 +899,7 @@ const privateAppShell = async (c: AppContext) => {
     'href="/manifest.webmanifest"',
     `href="/p/${capability}/manifest.webmanifest"`
   );
-  for (const [hash, route] of Object.entries({ home: "", nutrition: "/nutrition", strength: "/strength", cardio: "/cardio", sleep: "/sleep", finances: "/finances", settings: "/settings" }))
+  for (const [hash, route] of Object.entries({ home: "", calendar: "/calendar", nutrition: "/nutrition", strength: "/strength", cardio: "/cardio", sleep: "/sleep", finances: "/finances", trends: "/trends", settings: "/settings" }))
     html = html.replaceAll(`href="#${hash}"`, `href="/p/${capability}${route}"`);
   const headers = new Headers(assetResponse.headers);
   headers.delete("Content-Length");

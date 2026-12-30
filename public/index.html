@@ -26,6 +26,7 @@
         </a>
         <nav class="app-nav" id="mainNavigation" aria-label="Page tabs">
           <a href="#home" data-view-link="timersView" aria-current="page">Home</a>
+          <a href="#calendar" data-view-link="calendarView">Calendar</a>
           <a href="#nutrition" data-view-link="foodLogView">Nutrition</a>
           <a href="#strength" data-view-link="strengthView">Strength</a>
           <a href="#cardio" data-view-link="cardioView">Cardio</a>
@@ -114,6 +115,49 @@
           <div class="timer-grid" id="timerGrid"></div>
           <div class="habit-grid" id="habitGrid"></div>
 
+        </section>
+
+        <section id="calendarView" class="view" aria-labelledby="calendarHeading">
+          <div class="page-heading calendar-page-heading">
+            <div>
+              <h1 id="calendarHeading">Calendar</h1>
+            </div>
+            <div class="calendar-heading-actions">
+              <div class="calendar-mode-tabs" role="tablist" aria-label="Calendar view mode">
+                <button id="calendarWeekModeTab" type="button" role="tab" aria-selected="true" data-calendar-mode="week">Week</button>
+                <button id="calendarTimelineModeTab" type="button" role="tab" aria-selected="false" data-calendar-mode="timeline">Timeline</button>
+              </div>
+              <button class="primary-button" id="newCalendarTaskButton" type="button"><i data-lucide="plus" aria-hidden="true">+</i>New task</button>
+            </div>
+          </div>
+
+          <div class="calendar-toolbar" id="calendarWeekToolbar">
+            <div class="calendar-nav-group">
+              <button type="button" id="previousCalendarWeek" aria-label="Previous week"><i data-lucide="arrow-left" aria-hidden="true">←</i></button>
+              <span class="calendar-week-offset-label" id="calendarWeekOffsetLabel">This week</span>
+              <button type="button" id="nextCalendarWeek" aria-label="Next week" disabled><i data-lucide="arrow-right" aria-hidden="true">→</i></button>
+              <button type="button" id="currentCalendarWeek" hidden>This week</button>
+            </div>
+          </div>
+
+          <section id="calendarWeekSummary" class="calendar-week-summary" aria-label="Weekly task completion"></section>
+
+          <div id="calendarWeekContainer" class="calendar-week-shell" data-page-swipe-ignore>
+            <div class="cardio-loading">Loading calendar…</div>
+          </div>
+
+          <div id="calendarTimelineContainer" class="calendar-timeline-shell" hidden>
+            <div class="calendar-timeline-toolbar">
+              <div class="calendar-timeline-filters" role="tablist" aria-label="Timeline filter">
+                <button type="button" role="tab" data-timeline-filter="all" aria-selected="true">All</button>
+                <button type="button" role="tab" data-timeline-filter="audit" aria-selected="false">Audit log</button>
+                <button type="button" role="tab" data-timeline-filter="completed" aria-selected="false">Completed</button>
+                <button type="button" role="tab" data-timeline-filter="notes" aria-selected="false">Notes</button>
+              </div>
+            </div>
+            <div id="calendarTimelineStats" class="calendar-timeline-stats"></div>
+            <div id="calendarTimelineList" class="calendar-timeline-list" aria-live="polite"></div>
+          </div>
         </section>
 
         <section id="foodLogView" class="view" aria-labelledby="foodLogHeading">
@@ -574,6 +618,60 @@
       </form>
     </dialog>
 
+    <dialog id="calendarTaskDialog" class="calendar-task-dialog">
+      <form id="calendarTaskForm" method="dialog">
+        <h2 id="calendarTaskDialogTitle">New calendar task</h2>
+        <input id="editCalendarTaskId" type="hidden" />
+        <div id="calendarTaskReviewSummary" class="calendar-review-summary" hidden>
+          <div class="calendar-review-meta">
+            <span class="calendar-review-dot" id="calendarTaskReviewDot" aria-hidden="true"></span>
+            <span id="calendarTaskReviewTime"></span>
+          </div>
+        </div>
+        <div id="calendarTaskEditFields">
+          <label>Task title<input id="calendarTaskTitle" type="text" maxlength="100" required placeholder="e.g. Deep work, Team sync, Gym" autocomplete="off" /></label>
+          <fieldset id="calendarTaskRecurringDaysField" class="schedule-fieldset calendar-recurring-days">
+            <legend>Days</legend>
+            <div class="weekday-options" id="calendarTaskWeekdayOptions">
+              <label title="Sunday"><input type="checkbox" name="calendarTaskWeekdayOption" value="0" /><span>S</span></label>
+              <label title="Monday"><input type="checkbox" name="calendarTaskWeekdayOption" value="1" /><span>M</span></label>
+              <label title="Tuesday"><input type="checkbox" name="calendarTaskWeekdayOption" value="2" /><span>T</span></label>
+              <label title="Wednesday"><input type="checkbox" name="calendarTaskWeekdayOption" value="3" /><span>W</span></label>
+              <label title="Thursday"><input type="checkbox" name="calendarTaskWeekdayOption" value="4" /><span>T</span></label>
+              <label title="Friday"><input type="checkbox" name="calendarTaskWeekdayOption" value="5" /><span>F</span></label>
+              <label title="Saturday"><input type="checkbox" name="calendarTaskWeekdayOption" value="6" /><span>S</span></label>
+            </div>
+          </fieldset>
+          <div class="calendar-form-grid">
+            <label>Start time<select id="calendarTaskStart" required></select></label>
+            <label>Duration<select id="calendarTaskDuration" required></select></label>
+          </div>
+          <fieldset>
+            <legend>Color</legend>
+            <div class="color-options" id="calendarTaskColorOptions"></div>
+          </fieldset>
+        </div>
+        <div id="calendarTaskElapsedSection" class="calendar-elapsed-section" hidden>
+          <label class="toggle-row">
+            <span><strong>Mark as Complete</strong></span>
+            <input id="calendarTaskCompleted" type="checkbox" />
+            <i aria-hidden="true"></i>
+          </label>
+          <label class="calendar-note-field">
+            Note
+            <textarea id="calendarTaskNote" rows="3" maxlength="2000" placeholder="Add a reflection, outcome, or follow-up note…"></textarea>
+          </label>
+        </div>
+        <p class="calendar-not-elapsed-hint" id="calendarTaskNotElapsedHint" hidden>Completion and notes become available once this task has elapsed.</p>
+        <p class="form-error" id="calendarTaskFormError" role="alert"></p>
+        <div class="dialog-actions calendar-dialog-actions">
+          <button class="danger-button" id="deleteCalendarTaskButton" type="button" hidden>Delete</button>
+          <button class="secondary-button" id="switchToEditCalendarTaskButton" type="button" hidden>Edit task</button>
+          <button class="primary-button" id="saveCalendarTaskButton" type="submit">Save task</button>
+        </div>
+      </form>
+    </dialog>
+
     <dialog id="deleteConfirmationDialog" class="compact-dialog">
       <form id="deleteConfirmationForm" method="dialog">
         <h2 id="deleteConfirmationTitle">Delete item?</h2>
@@ -585,6 +683,6 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="https://unpkg.com/lucide@1.28.0/dist/umd/lucide.js" referrerpolicy="no-referrer"></script>
     <script src="/vendor/qrcode.js?v=1"></script>
-    <script type="module" src="/api-client.js?v=72"></script>
+    <script type="module" src="/api-client.js?v=73"></script>
   </body>
 </html>
