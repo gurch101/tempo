@@ -16,6 +16,7 @@ import { exchangeAuthorizationCode, GOOGLE_HEALTH_SCOPES, GoogleHealthApiError, 
 import { readTrendDelta } from "./trends";
 import { readHabitStreaks } from "./habit-streaks";
 import { CalendarValidationError, createCalendarTask, deleteCalendarTask, readCalendarTimeline, readCalendarWeek, saveCalendarWeekNote, updateCalendarTask } from "./calendar";
+import { GoalValidationError, createGoal, deleteGoal, readGoals, reorderGoals, toggleGoalChecklistItem, updateGoal } from "./goals";
 
 type AppContext = Context<{ Bindings: Bindings }>;
 const app = new Hono<{ Bindings: Bindings }>();
@@ -637,6 +638,78 @@ app.delete("/api/calendar/tasks/:id", async c => {
   return c.json({ data, revision: c.var.space.revision });
 });
 
+app.get("/api/goals", async c => {
+  const data = await readGoals(c.env.DB, c.var.space.id);
+  return c.json({ data, revision: c.var.space.revision });
+});
+
+app.post("/api/goals", async c => {
+  const body = await c.req.json<Record<string, unknown>>().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return error(c, 422, "validation_failed", "Enter a valid goal.");
+  }
+  try {
+    const data = await createGoal(c.env.DB, c.var.space.id, body);
+    return c.json({ data, revision: c.var.space.revision }, 201);
+  } catch (cause) {
+    if (cause instanceof GoalValidationError) return error(c, 422, "validation_failed", cause.message, cause.fieldErrors);
+    throw cause;
+  }
+});
+
+app.put("/api/goals/order", async c => {
+  const body = await c.req.json<{ ids?: unknown }>().catch(() => null);
+  try {
+    const data = await reorderGoals(c.env.DB, c.var.space.id, body?.ids);
+    return c.json({ data, revision: c.var.space.revision });
+  } catch (cause) {
+    if (cause instanceof GoalValidationError) return error(c, 422, "validation_failed", cause.message, cause.fieldErrors);
+    throw cause;
+  }
+});
+
+app.put("/api/goals/:id", async c => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id <= 0) return error(c, 404, "not_found", "Goal not found.");
+  const body = await c.req.json<Record<string, unknown>>().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return error(c, 422, "validation_failed", "Enter valid goal details.");
+  }
+  try {
+    const data = await updateGoal(c.env.DB, c.var.space.id, id, body);
+    if (!data) return error(c, 404, "not_found", "Goal not found.");
+    return c.json({ data, revision: c.var.space.revision });
+  } catch (cause) {
+    if (cause instanceof GoalValidationError) return error(c, 422, "validation_failed", cause.message, cause.fieldErrors);
+    throw cause;
+  }
+});
+
+app.put("/api/goals/:id/items/:itemId", async c => {
+  const id = Number(c.req.param("id"));
+  const itemId = Number(c.req.param("itemId"));
+  if (!Number.isInteger(id) || id <= 0 || !Number.isInteger(itemId) || itemId <= 0) {
+    return error(c, 404, "not_found", "Checklist item not found.");
+  }
+  const body = await c.req.json<{ completed?: unknown }>().catch(() => null);
+  try {
+    const data = await toggleGoalChecklistItem(c.env.DB, c.var.space.id, id, itemId, body?.completed);
+    if (!data) return error(c, 404, "not_found", "Checklist item not found.");
+    return c.json({ data, revision: c.var.space.revision });
+  } catch (cause) {
+    if (cause instanceof GoalValidationError) return error(c, 422, "validation_failed", cause.message, cause.fieldErrors);
+    throw cause;
+  }
+});
+
+app.delete("/api/goals/:id", async c => {
+  const id = Number(c.req.param("id"));
+  if (!Number.isInteger(id) || id <= 0) return error(c, 404, "not_found", "Goal not found.");
+  const data = await deleteGoal(c.env.DB, c.var.space.id, id);
+  if (!data) return error(c, 404, "not_found", "Goal not found.");
+  return c.json({ data, revision: c.var.space.revision });
+});
+
 app.get("/api/bootstrap", async c => {
   const space = c.var.space;
   const [timers, content, walkthroughPages] = await Promise.all([
@@ -650,8 +723,9 @@ app.get("/api/bootstrap", async c => {
       EXISTS(SELECT 1 FROM food_log_entries WHERE space_id=?) OR
       EXISTS(SELECT 1 FROM workouts WHERE space_id=? AND deleted_at IS NULL) OR
       EXISTS(SELECT 1 FROM mesocycles WHERE space_id=? AND deleted_at IS NULL) OR
-      EXISTS(SELECT 1 FROM calendar_tasks WHERE space_id=?)
-      AS has_data`).bind(...Array(9).fill(space.id)).first<{has_data:number}>(),
+      EXISTS(SELECT 1 FROM calendar_tasks WHERE space_id=?) OR
+      EXISTS(SELECT 1 FROM goals WHERE space_id=?)
+      AS has_data`).bind(...Array(10).fill(space.id)).first<{has_data:number}>(),
     c.env.DB.prepare("SELECT page,status FROM space_walkthrough_pages WHERE space_id=?").bind(space.id).all<{ page: string; status: string }>()
   ]);
   if (reconcileTimers({ timers } as TempoState, Date.now(), space.timezone)) {

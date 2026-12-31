@@ -14,7 +14,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="stylesheet" href="/styles.css?v=122" />
+    <link rel="stylesheet" href="/styles.css?v=123" />
   </head>
   <body>
     <div class="offline-banner" role="status">Tempo is offline. New changes are paused until you reconnect and reload.</div>
@@ -114,6 +114,16 @@
           </div>
           <div class="timer-grid" id="timerGrid"></div>
           <div class="habit-grid" id="habitGrid"></div>
+          <div class="section-heading goals-heading">
+            <div>
+              <h2 id="goalsHeading">Goals</h2>
+              <p id="goalSummary">Track longer-term goals with an optional checklist.</p>
+            </div>
+            <div class="section-heading-actions">
+              <button class="secondary-button section-add-button" id="newGoalButton" type="button"><i data-lucide="plus" aria-hidden="true">+</i>New goal</button>
+            </div>
+          </div>
+          <div class="goal-grid" id="goalGrid"></div>
 
         </section>
 
@@ -689,6 +699,23 @@
       </form>
     </dialog>
 
+    <dialog id="goalDialog">
+      <form id="goalForm" method="dialog">
+        <h2 id="goalDialogTitle">New goal</h2>
+        <input id="editGoalId" type="hidden" />
+        <label>Goal title<input id="goalTitle" type="text" maxlength="120" required placeholder="e.g. Read a book this month" autocomplete="off" /></label>
+        <div class="goal-checklist-editor">
+          <div class="goal-checklist-editor-header">
+            <span>Checklist (optional)</span>
+            <button class="secondary-button goal-add-item-button" id="addGoalChecklistItemButton" type="button"><i data-lucide="plus" aria-hidden="true">+</i>Add item</button>
+          </div>
+          <div class="goal-checklist-rows" id="goalChecklistRows"></div>
+        </div>
+        <p class="form-error" id="goalFormError" role="alert"></p>
+        <div class="dialog-actions"><button class="primary-button" type="submit">Save goal</button></div>
+      </form>
+    </dialog>
+
     <dialog id="deleteConfirmationDialog" class="compact-dialog">
       <form id="deleteConfirmationForm" method="dialog">
         <h2 id="deleteConfirmationTitle">Delete item?</h2>
@@ -700,6 +727,6 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="https://unpkg.com/lucide@1.28.0/dist/umd/lucide.js" referrerpolicy="no-referrer"></script>
     <script src="/vendor/qrcode.js?v=1"></script>
-    <script type="module" src="/api-client.js?v=75"></script>
+    <script type="module" src="/api-client.js?v=76"></script>
   </body>
 </html>

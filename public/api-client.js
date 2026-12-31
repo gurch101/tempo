@@ -73,12 +73,13 @@ if (!privateMatch) {
     const previousSunday = calendar.addCalendarDays(today, -calendar.weekdayForKey(today) - 7);
     const habitFrom = previousSunday;
     const nutritionFrom = previousSunday;
-    const paths = ["timers", "habits", `habit-logs?from=${habitFrom}&to=${today}`, "foods", "meals", `food-logs?from=${nutritionFrom}&to=${today}`, "nutrition-goal", "strength", `habit-streaks?date=${today}`];
+    const paths = ["timers", "habits", `habit-logs?from=${habitFrom}&to=${today}`, "foods", "meals", `food-logs?from=${nutritionFrom}&to=${today}`, "nutrition-goal", "strength", `habit-streaks?date=${today}`, "goals"];
     const loaded = await loadConsistentSections(() => Promise.all(paths.map(path => request(`/api/${path}`))));
     const payloads = loaded.payloads;
     revision = loaded.revision;
-    const [timers, widgets, logs, foods, meals, foodLogData, nutritionGoal, strength, streaks] = payloads.map(payload => payload.data);
+    const [timers, widgets, logs, foods, meals, foodLogData, nutritionGoal, strength, streaks, goals] = payloads.map(payload => payload.data);
     window.__TEMPO_HABIT_STREAKS__ = streaks;
+    window.__TEMPO_GOALS__ = goals;
     return { schemaVersion: 14, timers, widgets, logs, foods, meals, foodLogs: foodLogData.foodLogs, recentFoodIds: foodLogData.recentFoodIds, recentMealIds: foodLogData.recentMealIds, nutritionGoal, strength, legacyDefaultsRemoved: true };
   };
   const loadBootstrap = async () => {
@@ -123,6 +124,12 @@ if (!privateMatch) {
     async createCalendarTask(task) { return (await request("/api/calendar/tasks", { method: "POST", body: JSON.stringify(task) })).data; },
     async updateCalendarTask(id, task) { return (await request(`/api/calendar/tasks/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(task) })).data; },
     async deleteCalendarTask(id) { return (await request(`/api/calendar/tasks/${encodeURIComponent(id)}`, { method: "DELETE" })).data; },
+    async getGoals() { return (await request("/api/goals")).data; },
+    async createGoal(goal) { return (await request("/api/goals", { method: "POST", body: JSON.stringify(goal) })).data; },
+    async updateGoal(id, goal) { return (await request(`/api/goals/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(goal) })).data; },
+    async toggleGoalChecklistItem(goalId, itemId, completed) { return (await request(`/api/goals/${encodeURIComponent(goalId)}/items/${encodeURIComponent(itemId)}`, { method: "PUT", body: JSON.stringify({ completed }) })).data; },
+    async reorderGoals(ids) { return (await request("/api/goals/order", { method: "PUT", body: JSON.stringify({ ids }) })).data; },
+    async deleteGoal(id) { return (await request(`/api/goals/${encodeURIComponent(id)}`, { method: "DELETE" })).data; },
     async getCardioSession(id) { return (await request(`/api/cardio/sessions/${encodeURIComponent(id)}`)).data; },
     async deleteCardioSession(id) { return (await request(`/api/cardio/sessions/${encodeURIComponent(id)}`, { method: "DELETE" })).data; },
     async setCardioZone2Goal(minutes) { return (await request("/api/cardio/zone-2-goal", { method: "PUT", body: JSON.stringify({ minutes }) })).data; },
@@ -170,7 +177,7 @@ if (!privateMatch) {
     window.__TEMPO_BOOTSTRAP__ = bootstrap;
     window.__TEMPO_INITIAL_STATE__ = initialState;
     window.__TEMPO_PRIVATE_PATH__ = privatePath;
-    await import("./app.js?v=169");
+    await import("./app.js?v=170");
     document.documentElement.classList.remove("is-booting");
   } catch (error) {
     if (shouldReplaceMissingSpace(error.status, privatePath, rememberedPath)) {

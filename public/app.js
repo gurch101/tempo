@@ -121,6 +121,8 @@ let queuedPersistenceToast = "";
 let currentDayKey = dayKey();
 let visibleDay = currentDayKey;
 let habitStreakSummary = window.__TEMPO_HABIT_STREAKS__;
+let goals = Array.isArray(window.__TEMPO_GOALS__) ? window.__TEMPO_GOALS__ : [];
+let draggedGoalId = null;
 let habitStreakRequest = null;
 let draggedTimerId = null;
 let draggedWidgetId = null;
@@ -1138,6 +1140,174 @@ function deleteWidget(id) {
     state.widgets = state.widgets.filter(item => item.id !== id);
     saveState("habits"); renderTimers(); toast("Habit deleted.");
   });
+}
+
+function renderGoals() {
+  const grid = $("#goalGrid");
+  if (!grid) return;
+  const openMenuId = $(".menu.open", grid)?.closest(".goal-card")?.dataset.id;
+  grid.innerHTML = goals.map(goal => {
+    const items = Array.isArray(goal.items) ? goal.items : [];
+    const totalItems = items.length;
+    const doneItems = items.filter(item => item.completed).length;
+    const percent = totalItems > 0 ? Math.round((doneItems / totalItems) * 100) : goal.completed ? 100 : 0;
+    const statusLabel = goal.completed
+      ? `${icon("check", "✓")}Done`
+      : totalItems > 0
+        ? `${doneItems} of ${totalItems} complete`
+        : "Goal";
+    const body = totalItems > 0
+      ? `<div class="goal-checklist-wrap"><div class="progress-track goal-progress-track"><i style="--value:${percent}%"></i></div><ul class="goal-checklist">${items.map(item => `<li><button type="button" class="goal-checklist-item ${item.completed ? "done" : ""}" data-action="toggle-goal-item" data-item-id="${item.id}" aria-pressed="${item.completed ? "true" : "false"}"><span class="goal-checkbox" aria-hidden="true">${item.completed ? icon("check", "✓") : ""}</span><span class="goal-item-text">${escapeHtml(item.title)}</span></button></li>`).join("")}</ul></div>`
+      : `<div class="goal-toggle-wrap"><button type="button" class="toggle-action goal-toggle-action ${goal.completed ? "done" : ""}" data-action="toggle-goal">${goal.completed ? `${icon("check", "✓")}Completed` : "Mark as done"}</button></div>`;
+    return `<article class="goal-card ${goal.completed ? "done" : ""}" data-id="${goal.id}" draggable="false">
+      <div class="goal-top">
+        <div class="goal-title-wrap">
+          <span class="goal-status ${goal.completed ? "done" : ""}">${statusLabel}</span>
+          <h3>${escapeHtml(goal.title)}</h3>
+        </div>
+        <div class="card-tools">
+          <span class="drag-handle" role="button" tabindex="0" aria-label="Drag ${escapeHtml(goal.title)} to reorder" title="Drag to reorder">${icon("grip-vertical", "⋮")}</span>
+          <button class="menu-button" data-action="goal-menu" aria-label="Options for ${escapeHtml(goal.title)}">${icon("ellipsis", "…")}</button>
+        </div>
+      </div>
+      <div class="menu goal-menu ${String(goal.id) === openMenuId ? "open" : ""}"><button data-action="edit-goal">Edit goal</button><button class="danger" data-action="delete-goal">Delete goal</button></div>
+      ${body}
+    </article>`;
+  }).join("");
+  const doneCount = goals.filter(goal => goal.completed).length;
+  $("#goalSummary").textContent = !goals.length
+    ? "Track longer-term goals with an optional checklist."
+    : `${doneCount} of ${goals.length} goal${goals.length === 1 ? "" : "s"} complete`;
+}
+
+function appendGoalChecklistRow(item = { title: "", completed: false }, focus = false) {
+  const container = $("#goalChecklistRows");
+  const row = document.createElement("div");
+  row.className = "goal-checklist-row";
+  row.innerHTML = `<input type="checkbox" class="goal-checklist-row-check" aria-label="Mark item complete" ${item.completed ? "checked" : ""} /><input type="text" class="goal-checklist-row-input" maxlength="160" placeholder="Checklist item" autocomplete="off" /><button type="button" class="goal-checklist-row-remove" aria-label="Remove checklist item" title="Remove item">${icon("x", "×")}</button>`;
+  const input = $(".goal-checklist-row-input", row);
+  input.value = item.title || "";
+  container.append(row);
+  if (focus) input.focus();
+}
+
+function openGoalDialog(goal = null) {
+  $("#goalForm").reset();
+  $("#editGoalId").value = goal ? String(goal.id) : "";
+  $("#goalDialogTitle").textContent = goal ? "Edit goal" : "New goal";
+  $("#goalTitle").value = goal?.title || "";
+  $("#goalFormError").textContent = "";
+  const container = $("#goalChecklistRows");
+  container.innerHTML = "";
+  (goal?.items || []).forEach(item => appendGoalChecklistRow(item, false));
+  $("#goalDialog").showModal();
+  requestAnimationFrame(() => $("#goalTitle").focus());
+}
+
+async function saveGoal(event) {
+  event.preventDefault();
+  if (window.tempoServer?.offline) {
+    $("#goalFormError").textContent = "Tempo is offline. Reconnect to save goals.";
+    return;
+  }
+  const title = $("#goalTitle").value.trim().replace(/\s+/g, " ");
+  if (!title) {
+    $("#goalFormError").textContent = "Enter a goal title.";
+    $("#goalTitle").focus();
+    return;
+  }
+  const items = [...$$(".goal-checklist-row", $("#goalChecklistRows"))]
+    .map(row => ({
+      title: $(".goal-checklist-row-input", row).value.trim().replace(/\s+/g, " "),
+      completed: $(".goal-checklist-row-check", row).checked
+    }))
+    .filter(item => item.title.length > 0);
+  const editId = $("#editGoalId").value;
+  $("#goalFormError").textContent = "";
+  try {
+    goals = editId
+      ? await window.tempoServer.updateGoal(Number(editId), { title, items })
+      : await window.tempoServer.createGoal({ title, items });
+    $("#goalDialog").close();
+    renderGoals();
+    toast(editId ? "Goal updated." : "Goal added.");
+  } catch (error) {
+    $("#goalFormError").textContent = error.message || "Could not save goal.";
+  }
+}
+
+async function toggleGoal(id) {
+  if (window.tempoServer?.offline) { toast("Tempo is offline. Reconnect to update goals."); return; }
+  const goal = goals.find(item => String(item.id) === String(id));
+  if (!goal) return;
+  const nextCompleted = !goal.completed;
+  const previous = goals.map(item => ({ ...item, items: item.items.map(sub => ({ ...sub })) }));
+  goal.completed = nextCompleted;
+  renderGoals();
+  try {
+    goals = await window.tempoServer.updateGoal(goal.id, { completed: nextCompleted });
+    renderGoals();
+    if (nextCompleted) toast(`${goal.title} complete.`);
+  } catch (error) {
+    goals = previous;
+    renderGoals();
+    toast(error.message || "Could not update goal.");
+  }
+}
+
+async function toggleGoalItem(goalId, itemId) {
+  if (window.tempoServer?.offline) { toast("Tempo is offline. Reconnect to update goals."); return; }
+  const goal = goals.find(item => String(item.id) === String(goalId));
+  const item = goal?.items?.find(sub => String(sub.id) === String(itemId));
+  if (!goal || !item) return;
+  const nextCompleted = !item.completed;
+  const previous = goals.map(entry => ({ ...entry, items: entry.items.map(sub => ({ ...sub })) }));
+  const wasGoalComplete = goal.completed;
+  item.completed = nextCompleted;
+  goal.completed = goal.items.length > 0 && goal.items.every(sub => sub.completed);
+  renderGoals();
+  try {
+    goals = await window.tempoServer.toggleGoalChecklistItem(goal.id, item.id, nextCompleted);
+    renderGoals();
+    const updatedGoal = goals.find(entry => entry.id === goal.id);
+    if (!wasGoalComplete && updatedGoal?.completed) toast(`${updatedGoal.title} complete.`);
+  } catch (error) {
+    goals = previous;
+    renderGoals();
+    toast(error.message || "Could not update checklist item.");
+  }
+}
+
+function deleteGoal(id) {
+  const goal = goals.find(item => String(item.id) === String(id));
+  if (!goal) return;
+  openDeleteConfirmation(`Delete “${goal.title}”?`, "This goal and its checklist will be permanently removed.", async () => {
+    if (window.tempoServer?.offline) { toast("Tempo is offline. Reconnect to delete goals."); return; }
+    try {
+      goals = await window.tempoServer.deleteGoal(goal.id);
+      renderGoals();
+      toast("Goal deleted.");
+    } catch (error) {
+      toast(error.message || "Could not delete goal.");
+    }
+  });
+}
+
+async function persistGoalOrder(previousOrder) {
+  if (window.tempoServer?.offline) {
+    goals = previousOrder;
+    renderGoals();
+    toast("Tempo is offline. Reconnect to reorder goals.");
+    return;
+  }
+  try {
+    goals = await window.tempoServer.reorderGoals(goals.map(goal => goal.id));
+    renderGoals();
+  } catch (error) {
+    goals = previousOrder;
+    renderGoals();
+    toast(error.message || "Could not reorder goals.");
+  }
 }
 
 const cardioDateFormatter = new Intl.DateTimeFormat(undefined, { timeZone: appTimezone, month: "short", day: "numeric", year: "numeric" });
@@ -3846,6 +4016,96 @@ document.addEventListener("click", event => { if (!event.target.closest(".menu-b
 document.addEventListener("pointerdown", primeAudio, { once: true });
 $("#newTimerButton").addEventListener("click", () => openDialog());
 $("#newHabitButton").addEventListener("click", () => openWidgetDialog());
+$("#newGoalButton").addEventListener("click", () => openGoalDialog());
+$("#addGoalChecklistItemButton").addEventListener("click", () => appendGoalChecklistRow({ title: "", completed: false }, true));
+$("#goalChecklistRows").addEventListener("click", event => {
+  const removeButton = event.target.closest(".goal-checklist-row-remove");
+  if (removeButton) removeButton.closest(".goal-checklist-row")?.remove();
+});
+$("#goalChecklistRows").addEventListener("keydown", event => {
+  if (event.key === "Enter" && event.target.classList.contains("goal-checklist-row-input")) {
+    event.preventDefault();
+    if (event.target.value.trim()) appendGoalChecklistRow({ title: "", completed: false }, true);
+  }
+});
+$("#goalForm").addEventListener("submit", saveGoal);
+$("#goalGrid").addEventListener("click", event => {
+  const button = event.target.closest("button[data-action]");
+  if (!button) return;
+  const card = button.closest(".goal-card");
+  if (!card) return;
+  const id = card.dataset.id;
+  const action = button.dataset.action;
+  if (action === "goal-menu") {
+    const menu = $(".menu", card);
+    $$(".menu.open").filter(item => item !== menu).forEach(item => item.classList.remove("open"));
+    menu.classList.toggle("open");
+  }
+  if (action === "edit-goal") openGoalDialog(goals.find(goal => String(goal.id) === id));
+  if (action === "delete-goal") deleteGoal(id);
+  if (action === "toggle-goal") toggleGoal(id);
+  if (action === "toggle-goal-item") toggleGoalItem(id, button.dataset.itemId);
+});
+$("#goalGrid").addEventListener("pointerdown", event => {
+  const handle = event.target.closest(".drag-handle");
+  if (handle) handle.closest(".goal-card").draggable = true;
+});
+$("#goalGrid").addEventListener("pointerup", event => {
+  if (!draggedGoalId) event.target.closest(".goal-card")?.setAttribute("draggable", "false");
+});
+$("#goalGrid").addEventListener("keydown", event => {
+  const handle = event.target.closest(".drag-handle");
+  if (!handle || !["ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown"].includes(event.key)) return;
+  event.preventDefault();
+  const id = handle.closest(".goal-card").dataset.id;
+  const currentIndex = goals.findIndex(goal => String(goal.id) === id);
+  const direction = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1;
+  const nextIndex = Math.max(0, Math.min(goals.length - 1, currentIndex + direction));
+  if (currentIndex === nextIndex) return;
+  const previous = [...goals];
+  const [goal] = goals.splice(currentIndex, 1);
+  goals.splice(nextIndex, 0, goal);
+  renderGoals();
+  persistGoalOrder(previous);
+  requestAnimationFrame(() => $(`#goalGrid [data-id="${id}"] .drag-handle`)?.focus());
+});
+$("#goalGrid").addEventListener("dragstart", event => {
+  const card = event.target.closest(".goal-card");
+  if (!card || !card.draggable) { event.preventDefault(); return; }
+  draggedGoalId = card.dataset.id;
+  event.dataTransfer.effectAllowed = "move";
+  event.dataTransfer.setData("text/plain", draggedGoalId);
+  requestAnimationFrame(() => card.classList.add("dragging"));
+});
+$("#goalGrid").addEventListener("dragover", event => {
+  if (!draggedGoalId) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = "move";
+  const grid = $("#goalGrid");
+  const dragged = grid.querySelector(`[data-id="${draggedGoalId}"]`);
+  const target = event.target.closest(".goal-card");
+  if (!dragged || target === dragged) return;
+  if (target) {
+    const cards = [...grid.querySelectorAll(".goal-card")];
+    if (cards.indexOf(dragged) < cards.indexOf(target)) target.after(dragged);
+    else target.before(dragged);
+  } else {
+    const lastCard = grid.querySelector(".goal-card:last-child");
+    if (lastCard && event.clientY > lastCard.getBoundingClientRect().bottom) grid.append(dragged);
+  }
+});
+$("#goalGrid").addEventListener("drop", event => event.preventDefault());
+$("#goalGrid").addEventListener("dragend", event => {
+  const grid = $("#goalGrid");
+  const card = event.target.closest(".goal-card");
+  if (card) { card.classList.remove("dragging"); card.draggable = false; }
+  const previous = [...goals];
+  const goalsById = new Map(goals.map(goal => [String(goal.id), goal]));
+  goals = [...grid.querySelectorAll(".goal-card")].map(item => goalsById.get(item.dataset.id)).filter(Boolean);
+  draggedGoalId = null;
+  renderGoals();
+  if (goals.some((goal, index) => goal.id !== previous[index]?.id)) persistGoalOrder(previous);
+});
 $("#replayWalkthroughButton").addEventListener("click", replayWalkthroughs);
 $("#skipWalkthroughButton").addEventListener("click", () => finishWalkthrough("dismissed"));
 $("#previousWalkthroughButton").addEventListener("click", () => showWalkthroughStep(walkthroughStepIndex - 1));
@@ -5438,6 +5698,7 @@ const timerDayReset = resetTimerCountsForCurrentDay();
 syncTimers();
 if (timerDayReset) saveState("timers");
 renderTimers();
+renderGoals();
 renderFoodLibrary();
 renderFoodLog();
 renderStrength();
@@ -5522,6 +5783,7 @@ window.addEventListener("tempo:conflict", event => {
   invalidateHabitStreaks();
   state = migrateState(event.detail);
   activeStrengthSessionId = null;
-  renderTimers(); renderHabits(); renderFoodLibrary(); renderFoodLog(); renderStrength(); renderWorkoutLibrary(); renderDailyRings(); renderWeeklyChart();
+  renderTimers(); renderHabits(); renderGoals(); renderFoodLibrary(); renderFoodLog(); renderStrength(); renderWorkoutLibrary(); renderDailyRings(); renderWeeklyChart();
+  window.tempoServer?.getGoals().then(data => { goals = data; renderGoals(); }).catch(() => {});
   showConflictToast();
 });

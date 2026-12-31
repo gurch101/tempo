@@ -61,7 +61,7 @@ describe("private areas", () => {
   it("uses entity and composite primary keys and has no state JSON column", async () => {
     const schema = await env.DB.prepare("SELECT name, sql FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name != 'd1_migrations'").all<{ name: string; sql: string }>();
     expect(schema.results.length).toBeGreaterThan(15);
-    const entityTables = ["spaces","timers","habits","foods","meals","food_log_entries","workouts","workout_exercises","mesocycles","workout_sessions","session_exercises","exercise_sets","cardio_sessions","sleep_sessions","finance_holdings","finance_allocation_categories","finance_quotes","finance_daily_prices","finance_fx_quotes","finance_daily_fx_rates","calendar_tasks","calendar_task_entries","calendar_week_notes","calendar_audit_logs"];
+    const entityTables = ["spaces","timers","habits","foods","meals","food_log_entries","workouts","workout_exercises","mesocycles","workout_sessions","session_exercises","exercise_sets","cardio_sessions","sleep_sessions","finance_holdings","finance_allocation_categories","finance_quotes","finance_daily_prices","finance_fx_quotes","finance_daily_fx_rates","calendar_tasks","calendar_task_entries","calendar_week_notes","calendar_audit_logs","goals","goal_checklist_items"];
     for (const name of entityTables) expect(schema.results.find(table => table.name === name)!.sql, name).toContain("INTEGER PRIMARY KEY AUTOINCREMENT");
     const compositeTables = ["habit_schedule_days","habit_daily_logs","meal_items","mesocycle_workouts","mesocycle_weeks","session_exercise_allocations","cardio_resting_heart_rates","cardio_daily_steps","cardio_hourly_steps","cardio_daily_zone2","cardio_heart_rate_chunks","cardio_session_exclusions","sleep_stages","space_walkthrough_pages"];
     for (const name of compositeTables) expect(schema.results.find(table => table.name === name)!.sql, name).toContain("PRIMARY KEY (");
@@ -1102,5 +1102,121 @@ describe("calendar week tasks and audit timeline", () => {
     // Weekly note edits do not create audit log entries
     const auditAfterWeekNotes = (await (await SELF.fetch("https://tempo.test/api/calendar/timeline?filter=audit", { headers: auth(key) })).json() as { data: any }).data;
     expect(auditAfterWeekNotes.items.some((item: any) => item.taskTitle === "Weekly note")).toBe(false);
+  });
+});
+
+describe("goals", () => {
+  it("supports creating, editing, toggling checklists, reordering, deleting, and isolating goals per space", async () => {
+    const areaA = await createArea();
+    const areaB = await createArea();
+    const headersA = { ...auth(areaA.key), "content-type": "application/json", Origin: "https://tempo.test" };
+    const headersB = { ...auth(areaB.key), "content-type": "application/json", Origin: "https://tempo.test" };
+
+    // Initially empty
+    const initial = await SELF.fetch("https://tempo.test/api/goals", { headers: auth(areaA.key) });
+    expect(initial.status).toBe(200);
+    expect((await initial.json() as { data: any[] }).data).toEqual([]);
+
+    // Validation rejects empty title
+    const invalid = await SELF.fetch("https://tempo.test/api/goals", {
+      method: "POST",
+      headers: headersA,
+      body: JSON.stringify({ title: "   " })
+    });
+    expect(invalid.status).toBe(422);
+
+    // Create a simple goal without a checklist
+    const createSimple = await SELF.fetch("https://tempo.test/api/goals", {
+      method: "POST",
+      headers: headersA,
+      body: JSON.stringify({ title: "Read a book this month" })
+    });
+    expect(createSimple.status).toBe(201);
+    const afterSimple = (await createSimple.json() as { data: any[] }).data;
+    expect(afterSimple).toHaveLength(1);
+    expect(afterSimple[0]).toMatchObject({ title: "Read a book this month", completed: false, items: [] });
+    const simpleId = afterSimple[0].id;
+
+    // Create a goal with a checklist
+    const createChecklist = await SELF.fetch("https://tempo.test/api/goals", {
+      method: "POST",
+      headers: headersA,
+      body: JSON.stringify({
+        title: "Learn Clair de Lune",
+        items: [
+          { title: "Hands separate" },
+          { title: "Hands together" }
+        ]
+      })
+    });
+    expect(createChecklist.status).toBe(201);
+    const afterChecklist = (await createChecklist.json() as { data: any[] }).data;
+    expect(afterChecklist).toHaveLength(2);
+    const checklistGoal = afterChecklist[1];
+    expect(checklistGoal).toMatchObject({ title: "Learn Clair de Lune", completed: false });
+    expect(checklistGoal.items).toHaveLength(2);
+
+    // Toggle simple goal complete
+    const toggleSimple = await SELF.fetch(`https://tempo.test/api/goals/${simpleId}`, {
+      method: "PUT",
+      headers: headersA,
+      body: JSON.stringify({ completed: true })
+    });
+    expect(toggleSimple.status).toBe(200);
+    const afterToggleSimple = (await toggleSimple.json() as { data: any[] }).data;
+    expect(afterToggleSimple.find((g: any) => g.id === simpleId)).toMatchObject({ completed: true });
+    expect(afterToggleSimple.find((g: any) => g.id === simpleId).completedAt).not.toBeNull();
+
+    // Toggle checklist items; completing all auto-completes the parent goal
+    const item1Id = checklistGoal.items[0].id;
+    const item2Id = checklistGoal.items[1].id;
+    const toggleItem1 = await SELF.fetch(`https://tempo.test/api/goals/${checklistGoal.id}/items/${item1Id}`, {
+      method: "PUT",
+      headers: headersA,
+      body: JSON.stringify({ completed: true })
+    });
+    expect(toggleItem1.status).toBe(200);
+    const afterItem1 = (await toggleItem1.json() as { data: any[] }).data.find((g: any) => g.id === checklistGoal.id);
+    expect(afterItem1.completed).toBe(false);
+    expect(afterItem1.items[0].completed).toBe(true);
+
+    const toggleItem2 = await SELF.fetch(`https://tempo.test/api/goals/${checklistGoal.id}/items/${item2Id}`, {
+      method: "PUT",
+      headers: headersA,
+      body: JSON.stringify({ completed: true })
+    });
+    expect(toggleItem2.status).toBe(200);
+    const afterItem2 = (await toggleItem2.json() as { data: any[] }).data.find((g: any) => g.id === checklistGoal.id);
+    expect(afterItem2.completed).toBe(true);
+
+    // Unchecking one item reopens the parent goal
+    const uncheckItem1 = await SELF.fetch(`https://tempo.test/api/goals/${checklistGoal.id}/items/${item1Id}`, {
+      method: "PUT",
+      headers: headersA,
+      body: JSON.stringify({ completed: false })
+    });
+    expect(uncheckItem1.status).toBe(200);
+    const afterUncheck = (await uncheckItem1.json() as { data: any[] }).data.find((g: any) => g.id === checklistGoal.id);
+    expect(afterUncheck.completed).toBe(false);
+
+    // Reorder goals
+    const reordered = await SELF.fetch("https://tempo.test/api/goals/order", {
+      method: "PUT",
+      headers: headersA,
+      body: JSON.stringify({ ids: [checklistGoal.id, simpleId] })
+    });
+    expect(reordered.status).toBe(200);
+    expect((await reordered.json() as { data: any[] }).data.map((g: any) => g.id)).toEqual([checklistGoal.id, simpleId]);
+
+    // Isolated from space B
+    const areaBGoals = await SELF.fetch("https://tempo.test/api/goals", { headers: auth(areaB.key) });
+    expect((await areaBGoals.json() as { data: any[] }).data).toEqual([]);
+    const crossSpaceDelete = await SELF.fetch(`https://tempo.test/api/goals/${simpleId}`, { method: "DELETE", headers: headersB });
+    expect(crossSpaceDelete.status).toBe(404);
+
+    // Delete goal
+    const deleted = await SELF.fetch(`https://tempo.test/api/goals/${checklistGoal.id}`, { method: "DELETE", headers: headersA });
+    expect(deleted.status).toBe(200);
+    expect((await deleted.json() as { data: any[] }).data.map((g: any) => g.id)).toEqual([simpleId]);
   });
 });

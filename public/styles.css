@@ -514,3 +514,52 @@ button.habit-activity-cell:is(:hover,:focus-visible,[aria-pressed="true"]){outli
 }
 @keyframes calendar-day-in-left{from{opacity:.4;transform:translateX(28px)}to{opacity:1;transform:translateX(0)}}
 @keyframes calendar-day-in-right{from{opacity:.4;transform:translateX(-28px)}to{opacity:1;transform:translateX(0)}}
+
+.goals-heading { align-items:center; margin:52px 0 20px; }
+.goal-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:18px; }
+.goal-card { position:relative; min-width:0; display:flex; flex-direction:column; padding:14px 21px 21px; border:1px solid var(--line); border-radius:20px; background:var(--card); box-shadow:0 2px 0 rgba(30,32,28,.03); overflow:hidden; }
+.goal-card:before { content:""; position:absolute; inset:0 auto 0 0; width:4px; background:var(--ink); transition:background .2s ease; }
+.goal-card.done:before { background:#16a085; }
+.goal-card:hover { box-shadow:var(--shadow); }
+.goal-card.dragging { opacity:.3; box-shadow:none; }
+.goal-card.dragging .drag-handle { cursor:grabbing; }
+.goal-top { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; }
+.goal-title-wrap { min-width:0; flex:1; }
+.goal-status { display:inline-flex; align-items:center; gap:5px; min-height:28px; color:var(--muted); font-size:9px; font-weight:800; letter-spacing:.13em; text-transform:uppercase; }
+.goal-status .lucide { width:12px; height:12px; }
+.goal-status.done { color:#16a085; }
+.goal-card h3 { margin:2px 0 0; font-size:18px; line-height:1.3; word-break:break-word; }
+.goal-card.done h3 { color:var(--muted); text-decoration:line-through; text-decoration-color:color-mix(in srgb,var(--muted),transparent 45%); }
+.goal-menu { top:48px; right:14px; }
+.goal-checklist-wrap { margin-top:16px; display:flex; flex-direction:column; gap:12px; flex:1; }
+.goal-progress-track { margin-top:0; height:6px; }
+.goal-progress-track i { background:var(--ink); }
+.goal-card.done .goal-progress-track i { background:#16a085; }
+.goal-checklist { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:4px; }
+.goal-checklist-item { width:100%; display:flex; align-items:flex-start; gap:10px; padding:7px 8px; margin:0 -8px; width:calc(100% + 16px); border:0; border-radius:10px; background:transparent; color:var(--ink); cursor:pointer; text-align:left; font-size:13px; line-height:1.4; transition:background .15s ease; }
+.goal-checklist-item:hover { background:var(--paper); }
+.goal-checkbox { flex:none; width:18px; height:18px; margin-top:1px; display:grid; place-items:center; border:1.5px solid #b9b6ab; border-radius:6px; background:white; color:white; transition:.15s ease; }
+.goal-checkbox .lucide { width:12px; height:12px; }
+.goal-checklist-item.done .goal-checkbox { border-color:#16a085; background:#16a085; }
+.goal-item-text { flex:1; min-width:0; word-break:break-word; }
+.goal-checklist-item.done .goal-item-text { color:var(--muted); text-decoration:line-through; text-decoration-color:color-mix(in srgb,var(--muted),transparent 45%); }
+.goal-toggle-wrap { margin-top:auto; padding-top:20px; }
+.goal-toggle-action { margin-top:0; }
+.goal-toggle-action:hover { border-color:var(--ink); color:var(--ink); }
+.goal-toggle-action.done { border-color:#16a085; color:white; background:#16a085; }
+.goal-toggle-action.done:hover { color:white; filter:brightness(.94); }
+
+.goal-checklist-editor { margin-top:20px; }
+.goal-checklist-editor-header { display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:10px; }
+.goal-checklist-editor-header span { color:var(--muted); font-size:10px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; }
+.goal-add-item-button { padding:6px 12px; font-size:11px; }
+.goal-checklist-rows { display:flex; flex-direction:column; gap:8px; }
+.goal-checklist-row { display:flex; align-items:center; gap:8px; }
+.goal-checklist-row-check { flex:none; width:18px; height:18px; margin:0; accent-color:#16a085; cursor:pointer; }
+.goal-checklist-row-input { flex:1; min-width:0; margin-top:0!important; padding:10px 12px!important; font-size:13px; }
+.goal-checklist-row-remove { flex:none; width:34px; height:34px; display:grid; place-items:center; padding:0; border:1px solid var(--line); border-radius:10px; background:transparent; color:var(--muted); cursor:pointer; }
+.goal-checklist-row-remove:hover { border-color:#b83c27; color:#b83c27; background:#fdf3f1; }
+.goal-checklist-row-remove .lucide { width:15px; height:15px; }
+
+@media(max-width:850px){.goal-grid{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:600px){.goal-grid{grid-template-columns:1fr}}
