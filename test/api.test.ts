@@ -61,7 +61,7 @@ describe("private areas", () => {
   it("uses entity and composite primary keys and has no state JSON column", async () => {
     const schema = await env.DB.prepare("SELECT name, sql FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name != 'd1_migrations'").all<{ name: string; sql: string }>();
     expect(schema.results.length).toBeGreaterThan(15);
-    const entityTables = ["spaces","timers","habits","foods","meals","food_log_entries","workouts","workout_exercises","mesocycles","workout_sessions","session_exercises","exercise_sets","cardio_sessions","sleep_sessions","finance_holdings","finance_allocation_categories","finance_quotes","finance_daily_prices","finance_fx_quotes","finance_daily_fx_rates","calendar_tasks","calendar_task_entries","calendar_audit_logs"];
+    const entityTables = ["spaces","timers","habits","foods","meals","food_log_entries","workouts","workout_exercises","mesocycles","workout_sessions","session_exercises","exercise_sets","cardio_sessions","sleep_sessions","finance_holdings","finance_allocation_categories","finance_quotes","finance_daily_prices","finance_fx_quotes","finance_daily_fx_rates","calendar_tasks","calendar_task_entries","calendar_week_notes","calendar_audit_logs"];
     for (const name of entityTables) expect(schema.results.find(table => table.name === name)!.sql, name).toContain("INTEGER PRIMARY KEY AUTOINCREMENT");
     const compositeTables = ["habit_schedule_days","habit_daily_logs","meal_items","mesocycle_workouts","mesocycle_weeks","session_exercise_allocations","cardio_resting_heart_rates","cardio_daily_steps","cardio_hourly_steps","cardio_daily_zone2","cardio_heart_rate_chunks","cardio_session_exclusions","sleep_stages","space_walkthrough_pages"];
     for (const name of compositeTables) expect(schema.results.find(table => table.name === name)!.sql, name).toContain("PRIMARY KEY (");
@@ -1064,5 +1064,43 @@ describe("calendar week tasks and audit timeline", () => {
 
     // Forward weekOffset > 0 is rejected
     expect((await SELF.fetch("https://tempo.test/api/calendar?weekOffset=1", { headers: auth(key) })).status).toBe(422);
+
+    // Weekly notes: save on current week and previous week, then filter timeline specifically for weekly_notes
+    const saveThisWeekNote = await SELF.fetch("https://tempo.test/api/calendar/week-note", {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ weekOffset: 0, note: "Great focus this week." })
+    });
+    expect(saveThisWeekNote.status).toBe(200);
+    expect((await saveThisWeekNote.json() as { data: any }).data).toMatchObject({
+      weekOffset: 0,
+      weekNote: "Great focus this week."
+    });
+
+    const saveLastWeekNote = await SELF.fetch("https://tempo.test/api/calendar/week-note", {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ weekOffset: -1, note: "Wrapped up sprint cleanly." })
+    });
+    expect(saveLastWeekNote.status).toBe(200);
+
+    const weekWithNote = (await (await SELF.fetch("https://tempo.test/api/calendar", { headers: auth(key) })).json() as { data: any }).data;
+    expect(weekWithNote.weekNote).toBe("Great focus this week.");
+
+    const prevWeekWithNote = (await (await SELF.fetch("https://tempo.test/api/calendar?weekOffset=-1", { headers: auth(key) })).json() as { data: any }).data;
+    expect(prevWeekWithNote.weekNote).toBe("Wrapped up sprint cleanly.");
+
+    const weeklyNotesTimeline = (await (await SELF.fetch("https://tempo.test/api/calendar/timeline?filter=weekly_notes", { headers: auth(key) })).json() as { data: any }).data;
+    expect(weeklyNotesTimeline.counts.weeklyNotes).toBe(2);
+    expect(weeklyNotesTimeline.items).toHaveLength(2);
+    expect(weeklyNotesTimeline.items.every((item: any) => item.kind === "week_note")).toBe(true);
+    expect(weeklyNotesTimeline.items.every((item: any) => /^Week of [A-Z][a-z]{2} \d{1,2}, \d{4}$/.test(item.taskTitle))).toBe(true);
+    expect(weeklyNotesTimeline.items.map((item: any) => item.note)).toEqual(
+      expect.arrayContaining(["Great focus this week.", "Wrapped up sprint cleanly."])
+    );
+
+    // Weekly note edits do not create audit log entries
+    const auditAfterWeekNotes = (await (await SELF.fetch("https://tempo.test/api/calendar/timeline?filter=audit", { headers: auth(key) })).json() as { data: any }).data;
+    expect(auditAfterWeekNotes.items.some((item: any) => item.taskTitle === "Weekly note")).toBe(false);
   });
 });

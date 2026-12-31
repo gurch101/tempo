@@ -4338,7 +4338,8 @@ const calendarAuditLabels = {
   uncompleted: "Reopened",
   note_updated: "Note edited",
   completed_task: "Completed task",
-  task_note: "Task note"
+  task_note: "Task note",
+  week_note: "Weekly note"
 };
 
 function formatCalendarTimestamp(epochMs) {
@@ -4494,6 +4495,7 @@ function setCalendarMode(mode) {
   $("#calendarTimelineModeTab").setAttribute("aria-selected", String(calendarMode === "timeline"));
   $("#calendarWeekToolbar").hidden = calendarMode !== "week";
   $("#calendarWeekSummary").hidden = calendarMode !== "week";
+  $("#calendarWeekNoteBanner").hidden = calendarMode !== "week" || !calendarWeekData?.weekNote;
   $("#calendarWeekContainer").hidden = calendarMode !== "week";
   $("#calendarTimelineContainer").hidden = calendarMode !== "timeline";
   if (calendarMode === "week") {
@@ -4580,6 +4582,35 @@ async function visitCalendar() {
   }
 }
 
+function renderCalendarWeekNote() {
+  const banner = $("#calendarWeekNoteBanner");
+  const label = $("#calendarWeekNoteButtonLabel");
+  const note = calendarWeekData?.weekNote || "";
+  if (label) label.textContent = note ? "Edit weekly note" : "Weekly note";
+  if (!banner) return;
+  if (!note || calendarMode !== "week") {
+    banner.hidden = true;
+    banner.innerHTML = "";
+    return;
+  }
+  banner.hidden = false;
+  banner.innerHTML = `
+    <div class="calendar-week-note-banner-copy">
+      <span>Weekly note · ${escapeHtml(formatCalendarWeekOffsetLabel(calendarWeekOffset))}</span>
+      <p>${escapeHtml(note)}</p>
+    </div>
+    <button type="button" id="editCalendarWeekNoteInlineButton">Edit</button>
+  `;
+}
+
+function openCalendarWeekNoteDialog() {
+  $("#calendarWeekNoteDialogTitle").textContent = `Weekly note · ${formatCalendarWeekOffsetLabel(calendarWeekOffset)}`;
+  $("#calendarWeekNoteInput").value = calendarWeekData?.weekNote || "";
+  $("#calendarWeekNoteError").textContent = "";
+  $("#calendarWeekNoteDialog").showModal();
+  $("#calendarWeekNoteInput").focus();
+}
+
 function renderCalendarWeekSummary(dayStats) {
   const el = $("#calendarWeekSummary");
   if (!el) return;
@@ -4657,6 +4688,7 @@ function renderCalendarWeek() {
   }
 
   renderCalendarWeekSummary(dayStats);
+  renderCalendarWeekNote();
 
   const isCurrentWeek = calendarWeekOffset === 0;
   const mobile = isCalendarMobile();
@@ -4798,15 +4830,16 @@ function renderCalendarTimeline() {
   const listEl = $("#calendarTimelineList");
   if (!statsEl || !listEl) return;
   const data = calendarTimelineCache.get(calendarTimelineFilter) || {
-    counts: { auditLogs: 0, completedTasks: 0, notedTasks: 0 },
+    counts: { auditLogs: 0, completedTasks: 0, notedTasks: 0, weeklyNotes: 0 },
     items: [],
     hasMore: false
   };
-  const counts = data.counts || { auditLogs: 0, completedTasks: 0, notedTasks: 0 };
+  const counts = data.counts || { auditLogs: 0, completedTasks: 0, notedTasks: 0, weeklyNotes: 0 };
   statsEl.innerHTML = `
     <div class="calendar-stat-card"><span>Audit log entries</span><strong>${counts.auditLogs}</strong></div>
     <div class="calendar-stat-card"><span>Completed tasks</span><strong>${counts.completedTasks}</strong></div>
-    <div class="calendar-stat-card"><span>Tasks with notes</span><strong>${counts.notedTasks}</strong></div>
+    <div class="calendar-stat-card"><span>Task notes</span><strong>${counts.notedTasks}</strong></div>
+    <div class="calendar-stat-card"><span>Weekly notes</span><strong>${counts.weeklyNotes || 0}</strong></div>
   `;
 
   const items = data.items || [];
@@ -4824,12 +4857,22 @@ function renderCalendarTimeline() {
     ? `<div class="calendar-timeline-more"><button type="button" class="secondary-button" id="calendarTimelineLoadMore">Load more</button></div>`
     : "";
 
+  const isWeeklyNotesOnly = calendarTimelineFilter === "weekly_notes";
   listEl.innerHTML = items.map(item => {
     const label = calendarAuditLabels[item.action] || item.action;
     const itemClasses = `calendar-timeline-item kind-${item.kind} action-${item.action}`;
     const dateLabel = validDateKey(item.taskDate)
       ? formatCalendarDate(item.taskDate, { weekday: "short", month: "short", day: "numeric", year: "numeric" })
       : item.taskDate;
+    const badgeHtml = isWeeklyNotesOnly
+      ? ""
+      : `<span class="calendar-timeline-badge">${escapeHtml(label)}</span>`;
+    const summaryHtml = item.summary
+      ? `<p class="calendar-timeline-summary">${escapeHtml(item.summary)}</p>`
+      : "";
+    const metaHtml = isWeeklyNotesOnly
+      ? ""
+      : `<div class="calendar-timeline-meta"><span>${escapeHtml(dateLabel)}</span></div>`;
     const noteHtml = item.note
       ? `<div class="calendar-timeline-note">${escapeHtml(item.note)}</div>`
       : "";
@@ -4837,15 +4880,13 @@ function renderCalendarTimeline() {
       <article class="${itemClasses}">
         <div class="calendar-timeline-top">
           <div class="calendar-timeline-badges">
-            <span class="calendar-timeline-badge">${escapeHtml(label)}</span>
+            ${badgeHtml}
             <strong>${escapeHtml(item.taskTitle)}</strong>
           </div>
           <time class="calendar-timeline-time">${escapeHtml(formatCalendarTimestamp(item.timestamp))}</time>
         </div>
-        <p class="calendar-timeline-summary">${escapeHtml(item.summary)}</p>
-        <div class="calendar-timeline-meta">
-          <span>${escapeHtml(dateLabel)}</span>
-        </div>
+        ${summaryHtml}
+        ${metaHtml}
         ${noteHtml}
       </article>
     `;
@@ -5231,6 +5272,29 @@ $("#calendarTimelineModeTab").addEventListener("click", () => setCalendarMode("t
 $("#previousCalendarWeek").addEventListener("click", () => loadCalendarWeek(calendarWeekOffset - 1));
 $("#nextCalendarWeek").addEventListener("click", () => { if (calendarWeekOffset < 0) loadCalendarWeek(calendarWeekOffset + 1); });
 $("#currentCalendarWeek").addEventListener("click", () => loadCalendarWeek(0));
+$("#calendarWeekNoteButton").addEventListener("click", openCalendarWeekNoteDialog);
+$("#calendarWeekNoteBanner").addEventListener("click", event => {
+  if (event.target.closest("#editCalendarWeekNoteInlineButton")) openCalendarWeekNoteDialog();
+});
+$("#calendarWeekNoteForm").addEventListener("submit", async event => {
+  event.preventDefault();
+  const errorEl = $("#calendarWeekNoteError");
+  errorEl.textContent = "";
+  const note = $("#calendarWeekNoteInput").value.trim();
+  try {
+    const result = await window.tempoServer.saveCalendarWeekNote(calendarWeekOffset, note);
+    if (calendarWeekData) {
+      calendarWeekData.weekNote = result.weekNote;
+      calendarWeekData.weekNoteUpdatedAt = result.weekNoteUpdatedAt;
+    }
+    invalidateCalendarTimelineCache();
+    $("#calendarWeekNoteDialog").close();
+    renderCalendarWeekNote();
+    toast(result.weekNote ? "Saved weekly note." : "Cleared weekly note.");
+  } catch (error) {
+    errorEl.textContent = error.message || "Could not save weekly note.";
+  }
+});
 $("#newCalendarTaskButton").addEventListener("click", () => {
   const defaultDay = isCalendarMobile() ? calendarMobileWeekday : currentWeekdayMinutesInTimeZone(appTimezone).weekday;
   openCalendarTaskDialog({ weekday: defaultDay, startMinutes: 540, durationMinutes: 60 });

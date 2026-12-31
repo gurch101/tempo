@@ -15,7 +15,7 @@ import { decryptSecret, encryptSecret } from "./secrets";
 import { exchangeAuthorizationCode, GOOGLE_HEALTH_SCOPES, GoogleHealthApiError, importGoogleHealthData, importGoogleSleepData, refreshGoogleAccessToken } from "./google-health";
 import { readTrendDelta } from "./trends";
 import { readHabitStreaks } from "./habit-streaks";
-import { CalendarValidationError, createCalendarTask, deleteCalendarTask, readCalendarTimeline, readCalendarWeek, updateCalendarTask } from "./calendar";
+import { CalendarValidationError, createCalendarTask, deleteCalendarTask, readCalendarTimeline, readCalendarWeek, saveCalendarWeekNote, updateCalendarTask } from "./calendar";
 
 type AppContext = Context<{ Bindings: Bindings }>;
 const app = new Hono<{ Bindings: Bindings }>();
@@ -563,6 +563,20 @@ app.get("/api/calendar", async c => {
   try {
     const weekOffset = c.req.query("weekOffset");
     const data = await readCalendarWeek(c.env.DB, c.var.space.id, c.var.space.timezone, weekOffset);
+    return c.json({ data, revision: c.var.space.revision });
+  } catch (cause) {
+    if (cause instanceof CalendarValidationError) return error(c, 422, "validation_failed", cause.message, cause.fieldErrors);
+    throw cause;
+  }
+});
+
+app.put("/api/calendar/week-note", async c => {
+  const body = await c.req.json<Record<string, unknown>>().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return error(c, 422, "validation_failed", "Enter a valid weekly note.");
+  }
+  try {
+    const data = await saveCalendarWeekNote(c.env.DB, c.var.space.id, c.var.space.timezone, body);
     return c.json({ data, revision: c.var.space.revision });
   } catch (cause) {
     if (cause instanceof CalendarValidationError) return error(c, 422, "validation_failed", cause.message, cause.fieldErrors);

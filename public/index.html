@@ -14,7 +14,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="stylesheet" href="/styles.css?v=121" />
+    <link rel="stylesheet" href="/styles.css?v=122" />
   </head>
   <body>
     <div class="offline-banner" role="status">Tempo is offline. New changes are paused until you reconnect and reload.</div>
@@ -138,9 +138,11 @@
               <button type="button" id="nextCalendarWeek" aria-label="Next week" disabled><i data-lucide="arrow-right" aria-hidden="true">→</i></button>
               <button type="button" id="currentCalendarWeek" hidden>This week</button>
             </div>
+            <button type="button" class="secondary-button calendar-week-note-button" id="calendarWeekNoteButton"><i data-lucide="sticky-note" aria-hidden="true">✎</i><span id="calendarWeekNoteButtonLabel">Weekly note</span></button>
           </div>
 
           <section id="calendarWeekSummary" class="calendar-week-summary" aria-label="Weekly task completion"></section>
+          <section id="calendarWeekNoteBanner" class="calendar-week-note-banner" aria-label="Weekly note" hidden></section>
 
           <div id="calendarWeekContainer" class="calendar-week-shell" data-page-swipe-ignore>
             <div class="cardio-loading">Loading calendar…</div>
@@ -153,6 +155,7 @@
                 <button type="button" role="tab" data-timeline-filter="audit" aria-selected="false">Audit log</button>
                 <button type="button" role="tab" data-timeline-filter="completed" aria-selected="false">Completed</button>
                 <button type="button" role="tab" data-timeline-filter="notes" aria-selected="false">Notes</button>
+                <button type="button" role="tab" data-timeline-filter="weekly_notes" aria-selected="false">Weekly notes</button>
               </div>
             </div>
             <div id="calendarTimelineStats" class="calendar-timeline-stats"></div>
@@ -672,6 +675,20 @@
       </form>
     </dialog>
 
+    <dialog id="calendarWeekNoteDialog" class="compact-dialog">
+      <form id="calendarWeekNoteForm" method="dialog">
+        <h2 id="calendarWeekNoteDialogTitle">Weekly note</h2>
+        <label class="calendar-note-field">
+          Note
+          <textarea id="calendarWeekNoteInput" rows="5" maxlength="4000" placeholder="Capture reflections, highlights, or takeaways for the week…"></textarea>
+        </label>
+        <p class="form-error" id="calendarWeekNoteError" role="alert"></p>
+        <div class="dialog-actions">
+          <button class="primary-button" type="submit">Save note</button>
+        </div>
+      </form>
+    </dialog>
+
     <dialog id="deleteConfirmationDialog" class="compact-dialog">
       <form id="deleteConfirmationForm" method="dialog">
         <h2 id="deleteConfirmationTitle">Delete item?</h2>
@@ -683,6 +700,6 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="https://unpkg.com/lucide@1.28.0/dist/umd/lucide.js" referrerpolicy="no-referrer"></script>
     <script src="/vendor/qrcode.js?v=1"></script>
-    <script type="module" src="/api-client.js?v=74"></script>
+    <script type="module" src="/api-client.js?v=75"></script>
   </body>
 </html>

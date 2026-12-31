@@ -112,6 +112,13 @@ const shortDateFormatter = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC"
 });
 
+const monthDayYearFormatter = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  timeZone: "UTC"
+});
+
 function dateTimeFormatter(timeZone: string) {
   let formatter = dateTimeFormatters.get(timeZone);
   if (!formatter) {
@@ -201,6 +208,10 @@ export function formatDurationLabel(durationMinutes: number): string {
 
 export function formatSpecificDateLabel(dateKey: string): string {
   return shortDateFormatter.format(new Date(`${dateKey}T12:00:00.000Z`));
+}
+
+export function formatMonthDayYearLabel(dateKey: string): string {
+  return monthDayYearFormatter.format(new Date(`${dateKey}T12:00:00.000Z`));
 }
 
 function normalizeWeekOffset(value: unknown): number {
@@ -328,32 +339,86 @@ export async function readCalendarWeek(
   const weekOffset = normalizeWeekOffset(weekOffsetParam);
   const ctx = currentWeekContext(nowMs, timeZone);
   const targetWeekStart = addDaysToDateKey(ctx.weekStart, weekOffset * 7);
-  const result = await db.prepare(
-    `SELECT t.id, t.title, t.weekday, t.start_minutes, t.duration_minutes, t.color, t.updated_at,
-            e.completed, e.completed_at, e.note
-     FROM calendar_tasks t
-     LEFT JOIN calendar_task_entries e
-       ON e.space_id = t.space_id AND e.task_id = t.id AND e.week_start = ?
-     WHERE t.space_id = ?
-     ORDER BY t.weekday ASC, t.start_minutes ASC, t.id ASC`
-  ).bind(targetWeekStart, spaceId).all<CalendarTaskRow>();
+  const [result, weekNoteRow] = await Promise.all([
+    db.prepare(
+      `SELECT t.id, t.title, t.weekday, t.start_minutes, t.duration_minutes, t.color, t.updated_at,
+              e.completed, e.completed_at, e.note
+       FROM calendar_tasks t
+       LEFT JOIN calendar_task_entries e
+         ON e.space_id = t.space_id AND e.task_id = t.id AND e.week_start = ?
+       WHERE t.space_id = ?
+       ORDER BY t.weekday ASC, t.start_minutes ASC, t.id ASC`
+    ).bind(targetWeekStart, spaceId).all<CalendarTaskRow>(),
+    db.prepare(
+      "SELECT note, updated_at FROM calendar_week_notes WHERE space_id = ? AND week_start = ?"
+    ).bind(spaceId, targetWeekStart).first<{ note: string; updated_at: number }>()
+  ]);
   return {
     weekOffset,
     isCurrentWeek: weekOffset === 0,
     todayWeekday: weekOffset === 0 ? ctx.weekday : -1,
     serverTime: nowMs,
     timezone: timeZone,
+    weekNote: String(weekNoteRow?.note || ""),
+    weekNoteUpdatedAt: weekNoteRow ? Number(weekNoteRow.updated_at) : null,
     tasks: (result.results || []).map(row => mapTaskRow(row, nowMs, timeZone, weekOffset))
   };
 }
 
-export type CalendarTimelineFilter = "all" | "audit" | "completed" | "notes";
+export async function saveCalendarWeekNote(
+  db: D1Database,
+  spaceId: number,
+  timeZone: string,
+  input: { weekOffset?: unknown; note?: unknown },
+  nowMs = Date.now()
+) {
+  const weekOffset = normalizeWeekOffset(input.weekOffset);
+  const note = typeof input.note === "string" ? input.note.trim() : "";
+  if (note.length > 4000) {
+    throw new CalendarValidationError("Weekly notes must be 4000 characters or fewer.", {
+      note: "Keep weekly notes under 4000 characters."
+    });
+  }
+  const ctx = currentWeekContext(nowMs, timeZone);
+  const targetWeekStart = addDaysToDateKey(ctx.weekStart, weekOffset * 7);
+  const existing = await db.prepare(
+    "SELECT id, note, updated_at FROM calendar_week_notes WHERE space_id = ? AND week_start = ?"
+  ).bind(spaceId, targetWeekStart).first<{ id: number; note: string; updated_at: number }>();
+  const oldNote = String(existing?.note || "");
+
+  if (note === oldNote) {
+    return {
+      weekOffset,
+      weekNote: note,
+      weekNoteUpdatedAt: existing ? Number(existing.updated_at) : null
+    };
+  }
+
+  if (!note) {
+    await db.prepare("DELETE FROM calendar_week_notes WHERE space_id = ? AND week_start = ?")
+      .bind(spaceId, targetWeekStart).run();
+  } else if (existing) {
+    await db.prepare("UPDATE calendar_week_notes SET note = ?, updated_at = ? WHERE id = ? AND space_id = ?")
+      .bind(note, nowMs, existing.id, spaceId).run();
+  } else {
+    await db.prepare("INSERT INTO calendar_week_notes (space_id, week_start, note, updated_at) VALUES (?, ?, ?, ?)")
+      .bind(spaceId, targetWeekStart, note, nowMs).run();
+  }
+
+  return {
+    weekOffset,
+    weekNote: note,
+    weekNoteUpdatedAt: note ? nowMs : null
+  };
+}
+
+export type CalendarTimelineFilter = "all" | "audit" | "completed" | "notes" | "weekly_notes";
 
 export interface CalendarTimelineItem {
-  kind: "audit" | "completed" | "note";
+  kind: "audit" | "completed" | "note" | "week_note";
   id: string;
   timestamp: number;
-  action: CalendarAuditAction | "completed_task" | "task_note";
+  action: CalendarAuditAction | "completed_task" | "task_note" | "week_note";
   taskId: number | null;
   taskTitle: string;
   taskDate: string;
@@ -371,12 +436,12 @@ export interface CalendarTimelineOptions {
 }
 
 interface UnifiedTimelineRow {
-  kind: "audit" | "completed" | "note";
+  kind: "audit" | "completed" | "note" | "week_note";
   kind_rank: number;
   row_id: number;
   event_at: number;
   task_id: number | null;
-  action: CalendarAuditAction | "completed_task" | "task_note";
+  action: CalendarAuditAction | "completed_task" | "task_note" | "week_note";
   task_title: string;
   task_date: string;
   summary: string;
@@ -387,14 +452,14 @@ interface UnifiedTimelineRow {
   color: string | null;
 }
 
-const TIMELINE_FILTERS = new Set<CalendarTimelineFilter>(["all", "audit", "completed", "notes"]);
+const TIMELINE_FILTERS = new Set<CalendarTimelineFilter>(["all", "audit", "completed", "notes", "weekly_notes"]);
 
 function parseTimelineFilter(value: unknown): CalendarTimelineFilter {
   if (value === undefined || value === null || value === "") return "all";
   const normalized = String(value).trim().toLowerCase() as CalendarTimelineFilter;
   if (!TIMELINE_FILTERS.has(normalized)) {
     throw new CalendarValidationError("Choose a valid timeline filter.", {
-      filter: "Use all, audit, completed, or notes."
+      filter: "Use all, audit, completed, notes, or weekly_notes."
     });
   }
   return normalized;
@@ -413,7 +478,7 @@ function parseTimelineLimit(value: unknown): number {
 
 function parseTimelineCursor(value: unknown): { eventAt: number; kindRank: number; rowId: number } | null {
   if (value === undefined || value === null || value === "") return null;
-  const match = /^(\d+):([123]):(\d+)$/.exec(String(value).trim());
+  const match = /^(\d+):([1234]):(\d+)$/.exec(String(value).trim());
   if (!match) {
     throw new CalendarValidationError("Invalid timeline pagination cursor.", {
       cursor: "Pass the nextCursor returned by a previous timeline request."
@@ -438,11 +503,16 @@ function mapUnifiedTimelineRow(row: UnifiedTimelineRow): CalendarTimelineItem {
   }
   const startMinutes = row.start_minutes === null ? undefined : Number(row.start_minutes);
   const durationMinutes = row.duration_minutes === null ? undefined : Number(row.duration_minutes);
+  const taskTitle = row.kind === "week_note"
+    ? `Week of ${formatMonthDayYearLabel(String(row.task_date))}`
+    : String(row.task_title);
   const summary = row.kind === "audit"
     ? String(row.summary)
-    : row.kind === "completed"
-      ? `Completed "${row.task_title}" (${formatTimeRange(startMinutes ?? 0, durationMinutes ?? 15)})`
-      : `Note on "${row.task_title}" (${formatTimeRange(startMinutes ?? 0, durationMinutes ?? 15)})`;
+    : row.kind === "week_note"
+      ? ""
+      : row.kind === "completed"
+        ? `Completed "${row.task_title}" (${formatTimeRange(startMinutes ?? 0, durationMinutes ?? 15)})`
+        : `Note on "${row.task_title}" (${formatTimeRange(startMinutes ?? 0, durationMinutes ?? 15)})`;
 
   return {
     kind: row.kind,
@@ -450,7 +520,7 @@ function mapUnifiedTimelineRow(row: UnifiedTimelineRow): CalendarTimelineItem {
     timestamp: Number(row.event_at),
     action: row.action,
     taskId: row.task_id === null ? null : Number(row.task_id),
-    taskTitle: String(row.task_title),
+    taskTitle,
     taskDate: String(row.task_date),
     summary,
     note,
@@ -533,6 +603,26 @@ export async function readCalendarTimeline(
            ORDER BY updated_at DESC, id DESC
            LIMIT ?`
         ).bind(spaceId, fetchLimit);
+  } else if (filter === "weekly_notes") {
+    itemsQuery = cursor
+      ? db.prepare(
+          `SELECT 'week_note' AS kind, 4 AS kind_rank, id AS row_id, updated_at AS event_at,
+                  NULL AS task_id, 'week_note' AS action, 'Weekly note' AS task_title, week_start AS task_date,
+                  '' AS summary, NULL AS details_json, note, NULL AS start_minutes, NULL AS duration_minutes, NULL AS color
+           FROM calendar_week_notes
+           WHERE space_id = ? AND note <> '' AND (updated_at < ? OR (updated_at = ? AND id < ?))
+           ORDER BY updated_at DESC, id DESC
+           LIMIT ?`
+        ).bind(spaceId, cursor.eventAt, cursor.eventAt, cursor.rowId, fetchLimit)
+      : db.prepare(
+          `SELECT 'week_note' AS kind, 4 AS kind_rank, id AS row_id, updated_at AS event_at,
+                  NULL AS task_id, 'week_note' AS action, 'Weekly note' AS task_title, week_start AS task_date,
+                  '' AS summary, NULL AS details_json, note, NULL AS start_minutes, NULL AS duration_minutes, NULL AS color
+           FROM calendar_week_notes
+           WHERE space_id = ? AND note <> ''
+           ORDER BY updated_at DESC, id DESC
+           LIMIT ?`
+        ).bind(spaceId, fetchLimit);
   } else {
     const baseUnion = `
       SELECT 'audit' AS kind, 1 AS kind_rank, id AS row_id, created_at AS event_at,
@@ -552,6 +642,12 @@ export async function readCalendarTimeline(
              note, start_minutes, duration_minutes, color
       FROM calendar_task_entries
       WHERE space_id = ? AND completed = 0 AND note <> ''
+      UNION ALL
+      SELECT 'week_note' AS kind, 4 AS kind_rank, id AS row_id, updated_at AS event_at,
+             NULL AS task_id, 'week_note' AS action, 'Weekly note' AS task_title, week_start AS task_date,
+             '' AS summary, NULL AS details_json, note, NULL AS start_minutes, NULL AS duration_minutes, NULL AS color
+      FROM calendar_week_notes
+      WHERE space_id = ? AND note <> ''
     `;
     itemsQuery = cursor
       ? db.prepare(
@@ -559,15 +655,15 @@ export async function readCalendarTimeline(
            WHERE event_at < ? OR (event_at = ? AND (kind_rank < ? OR (kind_rank = ? AND row_id < ?)))
            ORDER BY event_at DESC, kind_rank DESC, row_id DESC
            LIMIT ?`
-        ).bind(spaceId, spaceId, spaceId, cursor.eventAt, cursor.eventAt, cursor.kindRank, cursor.kindRank, cursor.rowId, fetchLimit)
+        ).bind(spaceId, spaceId, spaceId, spaceId, cursor.eventAt, cursor.eventAt, cursor.kindRank, cursor.kindRank, cursor.rowId, fetchLimit)
       : db.prepare(
           `SELECT * FROM (${baseUnion}) AS timeline
            ORDER BY event_at DESC, kind_rank DESC, row_id DESC
            LIMIT ?`
-        ).bind(spaceId, spaceId, spaceId, fetchLimit);
+        ).bind(spaceId, spaceId, spaceId, spaceId, fetchLimit);
   }
 
-  const [rowsResult, auditCountRow, entryCountsRow] = await Promise.all([
+  const [rowsResult, auditCountRow, entryCountsRow, weekNoteCountRow] = await Promise.all([
     itemsQuery.all<UnifiedTimelineRow>(),
     db.prepare("SELECT COUNT(*) AS total FROM calendar_audit_logs WHERE space_id = ?").bind(spaceId).first<{ total: number }>(),
     db.prepare(
@@ -575,7 +671,8 @@ export async function readCalendarTimeline(
               SUM(CASE WHEN note <> '' THEN 1 ELSE 0 END) AS noted_total
        FROM calendar_task_entries
        WHERE space_id = ? AND (completed = 1 OR note <> '')`
-    ).bind(spaceId).first<{ completed_total: number | null; noted_total: number | null }>()
+    ).bind(spaceId).first<{ completed_total: number | null; noted_total: number | null }>(),
+    db.prepare("SELECT COUNT(*) AS total FROM calendar_week_notes WHERE space_id = ? AND note <> ''").bind(spaceId).first<{ total: number }>()
   ]);
 
   const rawRows = rowsResult.results || [];
@@ -591,7 +688,8 @@ export async function readCalendarTimeline(
     counts: {
       auditLogs: Number(auditCountRow?.total || 0),
       completedTasks: Number(entryCountsRow?.completed_total || 0),
-      notedTasks: Number(entryCountsRow?.noted_total || 0)
+      notedTasks: Number(entryCountsRow?.noted_total || 0),
+      weeklyNotes: Number(weekNoteCountRow?.total || 0)
     },
     items: pageRows.map(mapUnifiedTimelineRow),
     nextCursor,

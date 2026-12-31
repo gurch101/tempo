@@ -111,6 +111,7 @@ if (!privateMatch) {
     async getHabitLogs(from, to) { return (await request(`/api/habit-logs?${new URLSearchParams({ from, to })}`)).data; },
     async getCardio() { return (await request("/api/cardio")).data; },
     async getCalendarWeek(weekOffset = 0) { return (await request(`/api/calendar${weekOffset ? `?weekOffset=${encodeURIComponent(weekOffset)}` : ""}`)).data; },
+    async saveCalendarWeekNote(weekOffset = 0, note = "") { return (await request("/api/calendar/week-note", { method: "PUT", body: JSON.stringify({ weekOffset, note }) })).data; },
     async getCalendarTimeline({ filter = "all", cursor = null, limit = 50 } = {}) {
       const params = new URLSearchParams();
       if (filter && filter !== "all") params.set("filter", filter);
@@ -169,7 +170,7 @@ if (!privateMatch) {
     window.__TEMPO_BOOTSTRAP__ = bootstrap;
     window.__TEMPO_INITIAL_STATE__ = initialState;
     window.__TEMPO_PRIVATE_PATH__ = privatePath;
-    await import("./app.js?v=166");
+    await import("./app.js?v=169");
     document.documentElement.classList.remove("is-booting");
   } catch (error) {
     if (shouldReplaceMissingSpace(error.status, privatePath, rememberedPath)) {
