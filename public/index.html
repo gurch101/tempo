@@ -14,7 +14,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="stylesheet" href="/styles.css?v=123" />
+    <link rel="stylesheet" href="/styles.css?v=125" />
   </head>
   <body>
     <div class="offline-banner" role="status">Tempo is offline. New changes are paused until you reconnect and reload.</div>
@@ -148,7 +148,10 @@
               <button type="button" id="nextCalendarWeek" aria-label="Next week" disabled><i data-lucide="arrow-right" aria-hidden="true">→</i></button>
               <button type="button" id="currentCalendarWeek" hidden>This week</button>
             </div>
-            <button type="button" class="secondary-button calendar-week-note-button" id="calendarWeekNoteButton"><i data-lucide="sticky-note" aria-hidden="true">✎</i><span id="calendarWeekNoteButtonLabel">Weekly note</span></button>
+            <div class="calendar-toolbar-actions">
+              <button type="button" class="secondary-button calendar-touch-edit-button" id="calendarTouchEditButton" aria-pressed="false"><i data-lucide="pencil" aria-hidden="true">✎</i><span id="calendarTouchEditButtonLabel">Edit</span></button>
+              <button type="button" class="secondary-button calendar-week-note-button" id="calendarWeekNoteButton"><i data-lucide="sticky-note" aria-hidden="true">✎</i><span id="calendarWeekNoteButtonLabel">Weekly note</span></button>
+            </div>
           </div>
 
           <section id="calendarWeekSummary" class="calendar-week-summary" aria-label="Weekly task completion"></section>
@@ -727,6 +730,6 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="https://unpkg.com/lucide@1.28.0/dist/umd/lucide.js" referrerpolicy="no-referrer"></script>
     <script src="/vendor/qrcode.js?v=1"></script>
-    <script type="module" src="/api-client.js?v=76"></script>
+    <script type="module" src="/api-client.js?v=77"></script>
   </body>
 </html>

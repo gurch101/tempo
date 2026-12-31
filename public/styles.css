@@ -347,7 +347,18 @@ button.habit-activity-cell:is(:hover,:focus-visible,[aria-pressed="true"]){outli
 .calendar-week-progress-track{height:7px;border-radius:99px;background:#ebe8de;overflow:hidden}
 .calendar-week-progress-fill{display:block;height:100%;border-radius:inherit;background:var(--accent);transition:width .3s ease,background-color .2s ease}
 .calendar-week-progress-fill.is-complete{background:#16a085}
-.calendar-week-note-button{height:36px;padding:0 13px;font-size:11px;font-weight:800}
+.calendar-week-note-button,.calendar-touch-edit-button{height:36px;padding:0 13px;font-size:11px;font-weight:800}
+.calendar-toolbar-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.calendar-touch-edit-button{display:none}
+.calendar-touch-edit-button[aria-pressed="true"]{border-color:var(--ink);color:white;background:var(--ink)}
+.calendar-week-shell.is-touch-readonly .calendar-day-col{touch-action:pan-x pan-y}
+.calendar-week-shell.is-touch-readonly .calendar-resize-handle{display:none}
+.calendar-week-shell.is-touch-readonly .calendar-task{cursor:pointer}
+.calendar-week-shell.is-touch-edit-mode{border-color:var(--accent);box-shadow:0 0 0 2px rgba(236,95,62,.16)}
+.calendar-week-shell.is-touch-edit-mode .calendar-day-col{touch-action:none}
+.calendar-week-shell.is-touch-edit-mode .calendar-resize-handle{height:12px}
+.calendar-week-shell.is-touch-edit-mode .calendar-resize-handle::after{opacity:.7}
+@media(pointer:coarse),(hover:none){.calendar-touch-edit-button{display:inline-flex}}
 .calendar-week-note-banner{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:16px;padding:14px 18px;border:1px solid color-mix(in srgb,#d6941f,white 58%);border-left:4px solid #d6941f;border-radius:16px;background:#fffcf4}
 .calendar-week-note-banner-copy{min-width:0;flex:1}
 .calendar-week-note-banner-copy span{display:block;color:#99650d;font-size:9px;font-weight:800;letter-spacing:.1em;text-transform:uppercase}
@@ -505,6 +516,8 @@ button.habit-activity-cell:is(:hover,:focus-visible,[aria-pressed="true"]){outli
   .calendar-early-hours-bar{min-width:0}
   .calendar-week-body{grid-template-columns:54px minmax(0,1fr);min-width:0;overflow:hidden}
   .calendar-day-col{border-left:0;touch-action:pan-y}
+  .calendar-week-shell.is-touch-readonly .calendar-day-col{touch-action:pan-y}
+  .calendar-week-shell.is-touch-edit-mode .calendar-day-col{touch-action:none}
   .calendar-day-col.is-carousel-enter-left{animation:calendar-day-in-left .2s cubic-bezier(.2,.75,.25,1) both}
   .calendar-day-col.is-carousel-enter-right{animation:calendar-day-in-right .2s cubic-bezier(.2,.75,.25,1) both}
   .calendar-resize-handle{touch-action:none}
@@ -515,7 +528,7 @@ button.habit-activity-cell:is(:hover,:focus-visible,[aria-pressed="true"]){outli
 @keyframes calendar-day-in-left{from{opacity:.4;transform:translateX(28px)}to{opacity:1;transform:translateX(0)}}
 @keyframes calendar-day-in-right{from{opacity:.4;transform:translateX(-28px)}to{opacity:1;transform:translateX(0)}}
 
-.goals-heading { align-items:center; margin:52px 0 20px; }
+.goals-heading { align-items:center; margin:76px 0 20px; }
 .goal-grid { display:grid; grid-template-columns:repeat(3,1fr); gap:18px; }
 .goal-card { position:relative; min-width:0; display:flex; flex-direction:column; padding:14px 21px 21px; border:1px solid var(--line); border-radius:20px; background:var(--card); box-shadow:0 2px 0 rgba(30,32,28,.03); overflow:hidden; }
 .goal-card:before { content:""; position:absolute; inset:0 auto 0 0; width:4px; background:var(--ink); transition:background .2s ease; }

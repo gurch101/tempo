@@ -4545,11 +4545,36 @@ let calendarEarlyHoursExpanded = false;
 let calendarDialogMode = "create";
 let calendarInteractionActive = false;
 const calendarMobileMedia = window.matchMedia("(max-width: 720px)");
+const calendarTouchMedia = window.matchMedia("(pointer: coarse), (hover: none)");
 let calendarMobileWeekday = currentWeekdayMinutesInTimeZone(appTimezone).weekday;
 let calendarCarouselDirection = 0;
+let calendarTouchEditMode = false;
 
 function isCalendarMobile() {
   return calendarMobileMedia.matches;
+}
+
+function isCalendarTouchDevice() {
+  return calendarTouchMedia.matches;
+}
+
+function canCalendarDirectEdit(pointerType = "mouse") {
+  if (isCalendarTouchDevice() || pointerType === "touch") return calendarTouchEditMode;
+  return true;
+}
+
+function updateCalendarTouchEditUI() {
+  const touch = isCalendarTouchDevice();
+  const button = $("#calendarTouchEditButton");
+  const label = $("#calendarTouchEditButtonLabel");
+  const container = $("#calendarWeekContainer");
+  if (!touch) calendarTouchEditMode = false;
+  if (button) button.setAttribute("aria-pressed", String(calendarTouchEditMode));
+  if (label) label.textContent = calendarTouchEditMode ? "Done" : "Edit";
+  if (container) {
+    container.classList.toggle("is-touch-readonly", touch && !calendarTouchEditMode);
+    container.classList.toggle("is-touch-edit-mode", touch && calendarTouchEditMode);
+  }
 }
 
 function setCalendarMobileWeekday(weekday, direction = 0) {
@@ -4760,9 +4785,12 @@ function setCalendarMode(mode) {
   $("#calendarTimelineContainer").hidden = calendarMode !== "timeline";
   if (calendarMode === "week") {
     updateCalendarWeekToolbar();
+    updateCalendarTouchEditUI();
     if (previousMode !== "week") calendarShouldScrollToNow = true;
     renderCalendarWeek();
   } else {
+    calendarTouchEditMode = false;
+    updateCalendarTouchEditUI();
     loadCalendarTimeline();
   }
 }
@@ -4949,6 +4977,7 @@ function renderCalendarWeek() {
 
   renderCalendarWeekSummary(dayStats);
   renderCalendarWeekNote();
+  updateCalendarTouchEditUI();
 
   const isCurrentWeek = calendarWeekOffset === 0;
   const mobile = isCalendarMobile();
@@ -5233,10 +5262,7 @@ function installCalendarInteractions() {
       return;
     }
 
-    if (isCalendarMobile() && event.pointerType === "touch") {
-      const resizeHandle = event.target.closest("[data-calendar-resize]");
-      if (!resizeHandle) return;
-    }
+    if (!canCalendarDirectEdit(event.pointerType)) return;
 
     const resizeHandle = event.target.closest("[data-calendar-resize]");
     if (resizeHandle) {
@@ -5459,10 +5485,21 @@ function installCalendarInteractions() {
     renderCalendarWeek();
   });
 
-  // Mobile touch carousel swipe (horizontal changes day, vertical scrolls page) and tap-to-open/create
+  // On touch devices when edit mode is OFF, tapping a task opens its review/edit modal cleanly
+  container.addEventListener("click", event => {
+    if (!isCalendarTouchDevice() || calendarTouchEditMode) return;
+    if (event.target.closest("[data-calendar-quick-complete], [data-calendar-toggle-early], [data-calendar-select-day]")) return;
+    const taskEl = event.target.closest("[data-calendar-task-id]");
+    if (taskEl) {
+      const task = findCalendarTaskById(taskEl.dataset.calendarTaskId);
+      if (task) openCalendarTaskDialog({ task });
+    }
+  });
+
+  // Mobile touch carousel swipe (horizontal changes day, vertical scrolls page) when not in touch edit mode
   let touchGesture = null;
   container.addEventListener("touchstart", event => {
-    if (!isCalendarMobile() || event.touches.length !== 1) return;
+    if (!isCalendarMobile() || calendarTouchEditMode || event.touches.length !== 1) return;
     if (event.target.closest("[data-calendar-resize], [data-calendar-quick-complete], [data-calendar-toggle-early], [data-calendar-select-day]")) return;
     const touch = event.touches[0];
     touchGesture = {
@@ -5471,8 +5508,7 @@ function installCalendarInteractions() {
       startY: touch.clientY,
       dx: 0,
       dy: 0,
-      swiping: false,
-      target: event.target
+      swiping: false
     };
   }, { passive: true });
 
@@ -5495,35 +5531,17 @@ function installCalendarInteractions() {
     const finished = touchGesture;
     touchGesture = null;
     const dx = touch.clientX - finished.startX;
-    const dy = touch.clientY - finished.startY;
     if (finished.swiping && Math.abs(dx) >= 42) {
       setCalendarMobileWeekday(calendarMobileWeekday + (dx < 0 ? 1 : -1), dx < 0 ? 1 : -1);
-      return;
-    }
-    if (Math.hypot(dx, dy) < 10) {
-      const taskEl = finished.target.closest("[data-calendar-task-id]");
-      if (taskEl) {
-        const task = findCalendarTaskById(taskEl.dataset.calendarTaskId);
-        if (task) openCalendarTaskDialog({ task });
-        return;
-      }
-      const colEl = finished.target.closest(".calendar-day-col");
-      if (colEl) {
-        const visibleStart = calendarVisibleStartMinutes();
-        const rawMinutes = getColumnMinutes(colEl, touch.clientY);
-        const slot = Math.max(visibleStart, Math.min(MINUTES_PER_DAY - SLOT_MINUTES, Math.floor(rawMinutes / SLOT_MINUTES) * SLOT_MINUTES));
-        openCalendarTaskDialog({
-          weekday: Number(colEl.dataset.calendarWeekday),
-          startMinutes: slot,
-          durationMinutes: Math.min(60, MINUTES_PER_DAY - slot)
-        });
-      }
     }
   });
 
   container.addEventListener("touchcancel", () => { touchGesture = null; });
   calendarMobileMedia.addEventListener("change", () => {
     if (activeView === "calendarView" && calendarMode === "week") renderCalendarWeek();
+  });
+  calendarTouchMedia.addEventListener("change", () => {
+    updateCalendarTouchEditUI();
   });
 }
 
@@ -5532,6 +5550,10 @@ $("#calendarTimelineModeTab").addEventListener("click", () => setCalendarMode("t
 $("#previousCalendarWeek").addEventListener("click", () => loadCalendarWeek(calendarWeekOffset - 1));
 $("#nextCalendarWeek").addEventListener("click", () => { if (calendarWeekOffset < 0) loadCalendarWeek(calendarWeekOffset + 1); });
 $("#currentCalendarWeek").addEventListener("click", () => loadCalendarWeek(0));
+$("#calendarTouchEditButton").addEventListener("click", () => {
+  calendarTouchEditMode = !calendarTouchEditMode;
+  updateCalendarTouchEditUI();
+});
 $("#calendarWeekNoteButton").addEventListener("click", openCalendarWeekNoteDialog);
 $("#calendarWeekNoteBanner").addEventListener("click", event => {
   if (event.target.closest("#editCalendarWeekNoteInlineButton")) openCalendarWeekNoteDialog();
