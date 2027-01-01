@@ -4747,27 +4747,14 @@ function openCalendarTaskDialog({ task = null, weekday = null, startMinutes = 54
   else $("#calendarTaskTitle").focus();
 }
 
-function scrollCalendarToCurrentHour(scroller, nowMinutes) {
+function scrollCalendarToCurrentHour(scroller) {
   if (!scroller) return;
   const applyScroll = () => {
-    if (isCalendarMobile()) {
-      const nowLine = scroller.querySelector(".calendar-now-line");
-      if (nowLine) {
-        const rect = nowLine.getBoundingClientRect();
-        const targetY = Math.max(0, window.scrollY + rect.top - window.innerHeight * 0.35);
-        window.scrollTo({ top: targetY, behavior: "auto" });
-      }
-      return;
-    }
-    const viewport = scroller.clientHeight || 680;
-    const headerHeight = scroller.querySelector(".calendar-week-header")?.offsetHeight || 44;
-    const earlyBarHeight = scroller.querySelector(".calendar-early-hours-bar")?.offsetHeight || 0;
-    const visibleGridHeight = Math.max(0, viewport - headerHeight - earlyBarHeight);
-    const visibleStart = calendarVisibleStartMinutes();
-    const currentY = Math.max(0, (nowMinutes - visibleStart) * CALENDAR_PX_PER_MINUTE);
-    const target = Math.max(0, currentY - visibleGridHeight * 0.35);
-    const maxScroll = Math.max(0, scroller.scrollHeight - viewport);
-    scroller.scrollTop = Math.min(target, maxScroll);
+    const nowLine = scroller.querySelector(".calendar-now-line");
+    if (!nowLine) return;
+    const rect = nowLine.getBoundingClientRect();
+    const targetY = Math.max(0, window.scrollY + rect.top - window.innerHeight * 0.35);
+    window.scrollTo({ top: targetY, behavior: "auto" });
   };
   applyScroll();
   requestAnimationFrame(applyScroll);
@@ -4982,7 +4969,6 @@ function renderCalendarWeek() {
   const isCurrentWeek = calendarWeekOffset === 0;
   const mobile = isCalendarMobile();
   const visibleWeekdays = mobile ? [calendarMobileWeekday] : [0, 1, 2, 3, 4, 5, 6];
-  const previousScrollTop = container.querySelector(".calendar-week-scroll")?.scrollTop;
   const headerHtml = `
     <div class="calendar-week-header">
       <div class="calendar-gutter-head"></div>
@@ -5103,13 +5089,9 @@ function renderCalendarWeek() {
   `;
 
   const scroller = container.querySelector(".calendar-week-scroll");
-  if (scroller) {
-    if (calendarShouldScrollToNow) {
-      scrollCalendarToCurrentHour(scroller, nowInfo.minutes);
-      if (!calendarWeekLoading) calendarShouldScrollToNow = false;
-    } else if (Number.isFinite(previousScrollTop)) {
-      scroller.scrollTop = previousScrollTop;
-    }
+  if (scroller && calendarShouldScrollToNow) {
+    scrollCalendarToCurrentHour(scroller);
+    if (!calendarWeekLoading) calendarShouldScrollToNow = false;
   }
   refreshLucideIcons();
 }

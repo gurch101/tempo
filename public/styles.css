@@ -382,7 +382,7 @@ button.habit-activity-cell:is(:hover,:focus-visible,[aria-pressed="true"]){outli
 .calendar-day-bar i{display:block;height:100%;border-radius:inherit;background:var(--accent);transition:width .25s ease,background-color .2s ease}
 .calendar-day-bar.is-complete i{background:#16a085}
 
-.calendar-week-scroll{position:relative;max-height:680px;overflow-y:auto;overflow-x:auto;overscroll-behavior:contain}
+.calendar-week-scroll{position:relative;overflow-x:auto}
 .calendar-mobile-strip{display:none}
 .calendar-early-hours-bar{min-width:848px;border-bottom:1px solid var(--line);background:#f6f4ec}
 .calendar-early-hours-toggle{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 14px;border:0;background:transparent;color:var(--muted);cursor:pointer;font-size:10px;font-weight:750;letter-spacing:.03em;text-align:left}
