@@ -318,6 +318,8 @@ button.habit-activity-cell:is(:hover,:focus-visible,[aria-pressed="true"]){outli
 
 /* Calendar page & Timeline view */
 .calendar-page-heading{align-items:flex-end}
+.tasks-bar-fill{background:linear-gradient(#38b89b,#16a085)}
+.momentum-tasks-progress i b{background:#16a085}
 .calendar-heading-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end}
 .calendar-mode-tabs{width:max-content;display:flex;gap:3px;padding:3px;border-radius:999px;background:#e8e5dc}
 .calendar-mode-tabs button{min-width:86px;padding:8px 16px;border:0;border-radius:999px;color:var(--muted);background:transparent;cursor:pointer;font-size:11px;font-weight:800;transition:.15s ease}
@@ -349,8 +351,8 @@ button.habit-activity-cell:is(:hover,:focus-visible,[aria-pressed="true"]){outli
 .calendar-week-progress-fill.is-complete{background:#16a085}
 .calendar-week-note-button,.calendar-touch-edit-button{height:36px;padding:0 13px;font-size:11px;font-weight:800}
 .calendar-toolbar-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.calendar-touch-edit-button{display:none}
-.calendar-touch-edit-button[aria-pressed="true"]{border-color:var(--ink);color:white;background:var(--ink)}
+#calendarTouchEditButton{display:none}
+#calendarTouchEditButton[aria-pressed="true"]{border-color:var(--ink);color:white;background:var(--ink)}
 .calendar-week-shell.is-touch-readonly .calendar-day-col{touch-action:pan-x pan-y}
 .calendar-week-shell.is-touch-readonly .calendar-resize-handle{display:none}
 .calendar-week-shell.is-touch-readonly .calendar-task{cursor:pointer}
@@ -358,7 +360,7 @@ button.habit-activity-cell:is(:hover,:focus-visible,[aria-pressed="true"]){outli
 .calendar-week-shell.is-touch-edit-mode .calendar-day-col{touch-action:none}
 .calendar-week-shell.is-touch-edit-mode .calendar-resize-handle{height:12px}
 .calendar-week-shell.is-touch-edit-mode .calendar-resize-handle::after{opacity:.7}
-@media(pointer:coarse),(hover:none){.calendar-touch-edit-button{display:inline-flex}}
+@media(pointer:coarse),(hover:none){#calendarTouchEditButton{display:inline-flex}}
 .calendar-week-note-banner{display:flex;align-items:flex-start;justify-content:space-between;gap:14px;margin-bottom:16px;padding:14px 18px;border:1px solid color-mix(in srgb,#d6941f,white 58%);border-left:4px solid #d6941f;border-radius:16px;background:#fffcf4}
 .calendar-week-note-banner-copy{min-width:0;flex:1}
 .calendar-week-note-banner-copy span{display:block;color:#99650d;font-size:9px;font-weight:800;letter-spacing:.1em;text-transform:uppercase}

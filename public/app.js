@@ -136,6 +136,40 @@ let selectedRingItemId = null;
 let progressSummaryTab = "habits";
 let momentumFilter = "all";
 let momentumWeekOffset = 0;
+const momentumCalendarWeeks = new Map();
+const momentumCalendarLoads = new Map();
+
+function loadMomentumCalendarWeek(offset = momentumWeekOffset, force = false) {
+  const normalized = Math.min(0, Math.max(-1, Number(offset) || 0));
+  if (!force && momentumCalendarWeeks.has(normalized)) return Promise.resolve(momentumCalendarWeeks.get(normalized));
+  if (!force && momentumCalendarLoads.has(normalized)) return momentumCalendarLoads.get(normalized);
+  const promise = window.tempoServer.getCalendarWeek(normalized)
+    .then(data => {
+      momentumCalendarWeeks.set(normalized, data);
+      if (activeView === "timersView") renderWeeklyChart();
+      return data;
+    })
+    .catch(() => null)
+    .finally(() => { momentumCalendarLoads.delete(normalized); });
+  momentumCalendarLoads.set(normalized, promise);
+  return promise;
+}
+
+function calendarTaskStatsForWeek(offset = momentumWeekOffset) {
+  const data = momentumCalendarWeeks.get(offset) || (calendarWeekData?.weekOffset === offset ? calendarWeekData : null);
+  const tasks = data?.tasks || [];
+  const byWeekday = Array.from({ length: 7 }, () => ({ total: 0, completed: 0 }));
+  for (const task of tasks) {
+    const day = Number(task.weekday);
+    if (day >= 0 && day <= 6) {
+      byWeekday[day].total += 1;
+      if (task.completed) byWeekday[day].completed += 1;
+    }
+  }
+  const weekTotal = byWeekday.reduce((sum, item) => sum + item.total, 0);
+  const weekCompleted = byWeekday.reduce((sum, item) => sum + item.completed, 0);
+  return { byWeekday, weekTotal, weekCompleted, hasTasks: weekTotal > 0 };
+}
 let foodLogDay = currentDayKey;
 let activeView = "timersView";
 let cardioData = null;
@@ -616,8 +650,51 @@ function momentumGoalItems(date = new Date(), filter = momentumFilter) {
 }
 
 function dailyScore(date = new Date(), filter = momentumFilter) {
-  const items = momentumGoalItems(date, filter);
-  return items.length ? items.reduce((sum, item) => sum + itemProgress(item, date), 0) / items.length : 0;
+  const key = dayKey(date);
+  if (filter !== "all") {
+    const items = momentumGoalItems(date, filter);
+    return items.length ? items.reduce((sum, item) => sum + itemProgress(item, date), 0) / items.length : 0;
+  }
+
+  const pillarScores = [];
+
+  const habits = momentumGoalItems(date, "habits");
+  if (habits.length) {
+    pillarScores.push(habits.reduce((sum, item) => sum + itemProgress(item, date), 0) / habits.length);
+  }
+
+  const taskStats = calendarTaskStatsForWeek(momentumWeekOffset);
+  const dayTaskStat = taskStats.byWeekday[weekdayAt(date)];
+  if (dayTaskStat && dayTaskStat.total > 0) {
+    pillarScores.push(dayTaskStat.completed / dayTaskStat.total);
+  }
+
+  const nutrition = momentumGoalItems(date, "nutrition");
+  if (nutrition.length) {
+    pillarScores.push(nutrition.reduce((sum, item) => sum + itemProgress(item, date), 0) / nutrition.length);
+  }
+
+  const stepsGoal = Number(cardioData?.dailyStepsGoal) > 0 ? Number(cardioData.dailyStepsGoal) : null;
+  const cardioGoal = Number(cardioData?.zone2GoalMinutes) > 0 ? Number(cardioData.zone2GoalMinutes) : null;
+  if (stepsGoal) {
+    const stepsPoint = (cardioData?.dailySteps || []).find(point => point.date === key);
+    const daySteps = Math.max(0, Number(stepsPoint?.count) || 0);
+    pillarScores.push(Math.min(1, daySteps / stepsGoal));
+  } else if (cardioGoal) {
+    const zone2Day = (cardioData?.dailyZone2 || []).find(day => day.date === key);
+    const daySeconds = Math.max(0, Number(zone2Day?.moderateSeconds) || 0);
+    pillarScores.push(Math.min(1, daySeconds / (cardioGoal * 60)));
+  }
+
+  const sleepGoal = sleepData?.goal && Number(sleepData.goal.minutes) > 0 ? sleepData.goal : null;
+  if (sleepGoal) {
+    const sleepResult = sleepGoalResult(key, sleepData?.sessions || [], sleepGoal);
+    if (sleepResult.recorded) {
+      pillarScores.push(Math.min(1, sleepResult.durationPercent / 100));
+    }
+  }
+
+  return pillarScores.length ? pillarScores.reduce((sum, score) => sum + score, 0) / pillarScores.length : 0;
 }
 
 function roundNutrition(value, decimals = 1) {
@@ -834,19 +911,24 @@ function renderWeeklyChart() {
   const cardioGoal = Number(cardioData?.zone2GoalMinutes) > 0 ? Number(cardioData.zone2GoalMinutes) : null;
   const stepsGoal = Number(cardioData?.dailyStepsGoal) > 0 ? Number(cardioData.dailyStepsGoal) : null;
   const sleepGoal = sleepData?.goal && Number(sleepData.goal.minutes) > 0 ? sleepData.goal : null;
+  const taskStats = calendarTaskStatsForWeek(momentumWeekOffset);
   const nutritionGoalKeys = nutrientKeys.filter(key => Number(state.nutritionGoal?.[key]) > 0);
+  const tasksTab = $('[data-momentum-filter="tasks"]');
   const nutritionTab = $('[data-momentum-filter="nutrition"]');
   const cardioTab = $('[data-momentum-filter="cardio"]');
   const sleepTab = $('[data-momentum-filter="sleep"]');
+  tasksTab.hidden = !taskStats.hasTasks;
   nutritionTab.hidden = !nutritionGoalKeys.length;
   cardioTab.hidden = !cardioGoal && !stepsGoal;
   sleepTab.hidden = !sleepGoal;
+  if (!taskStats.hasTasks && momentumFilter === "tasks") momentumFilter = "all";
   if (!nutritionGoalKeys.length && momentumFilter === "nutrition") momentumFilter = "all";
   if (!cardioGoal && !stepsGoal && momentumFilter === "cardio") momentumFilter = "all";
   if (!sleepGoal && momentumFilter === "sleep") momentumFilter = "all";
   $$('[data-momentum-filter]').forEach(button => button.setAttribute("aria-selected", String(button.dataset.momentumFilter === momentumFilter)));
   $("#momentumNutrientLegend").hidden = momentumFilter !== "nutrition";
   $("#momentumNutrientLegend").innerHTML = nutritionGoalKeys.map(key => `<span style="--nutrient-color:${nutrientColors[key]}"><i></i>${escapeHtml(nutrientLabels[key])}</span>`).join("");
+  $("#momentumTasksSummary").hidden = momentumFilter !== "tasks" || !taskStats.hasTasks;
   $("#momentumCardioSummary").hidden = momentumFilter !== "cardio" || !cardioGoal;
   $("#momentumSleepSummary").hidden = momentumFilter !== "sleep";
   const today = dayKey();
@@ -856,6 +938,14 @@ function renderWeeklyChart() {
   $("#momentumWeekRange").textContent = [sunday, days[6]].map(key => formatCalendarDate(key, { month: "short", day: "numeric", year: "numeric" })).join(" – ");
   $("#momentumPreviousWeek").disabled = momentumWeekOffset === -1;
   $("#momentumCurrentWeek").disabled = momentumWeekOffset === 0;
+  $("#momentumTasksWeekLabel").textContent = momentumWeekOffset === 0 ? "Tasks this week" : "Tasks last week";
+  if (taskStats.hasTasks) {
+    $("#momentumTasksProgress").textContent = `${taskStats.weekCompleted} / ${taskStats.weekTotal} tasks`;
+    $("#momentumTasksProgressFill").style.width = `${Math.min(100, (taskStats.weekCompleted / taskStats.weekTotal) * 100)}%`;
+    const taskTrack = $("#momentumTasksProgressWrap i");
+    taskTrack.setAttribute("aria-valuemax", String(taskStats.weekTotal));
+    taskTrack.setAttribute("aria-valuenow", String(taskStats.weekCompleted));
+  }
   $("#momentumCardioWeekLabel").textContent = momentumWeekOffset === 0 ? "Zone 2 this week" : "Zone 2 last week";
   const cardioSecondsByDay = new Map(days.map(key => [key, 0]));
   if (cardioGoal) (cardioData.dailyZone2 || []).forEach(day => {
@@ -875,16 +965,19 @@ function renderWeeklyChart() {
   const sleepResultsByDay = new Map(days.map(key => [key, sleepGoalResult(key, sleepData?.sessions || [], sleepGoal)]));
   const recordedSleepResults = [...sleepResultsByDay.values()].filter(result => result.recorded);
   if (sleepGoal) $("#momentumSleepProgress").textContent = `${recordedSleepResults.filter(result => result.met).length} / ${recordedSleepResults.length} nights`;
-  $("#weeklyChart").setAttribute("aria-label", momentumFilter === "cardio" ? (stepsGoal ? "Daily steps goal progress from Sunday through Saturday" : "Daily Zone 2 cardio minutes from Sunday through Saturday") : momentumFilter === "sleep" ? "Nightly sleep duration and bedtime goal results from Sunday through Saturday" : `${momentumFilter === "all" ? "All" : momentumFilter} daily completion scores from Sunday through Saturday`);
+  $("#weeklyChart").setAttribute("aria-label", momentumFilter === "tasks" ? "Daily completed calendar tasks from Sunday through Saturday" : momentumFilter === "cardio" ? (stepsGoal ? "Daily steps goal progress from Sunday through Saturday" : "Daily Zone 2 cardio minutes from Sunday through Saturday") : momentumFilter === "sleep" ? "Nightly sleep duration and bedtime goal results from Sunday through Saturday" : `${momentumFilter === "all" ? "All" : momentumFilter} daily completion scores from Sunday through Saturday`);
   let cardioCumulativeSeconds = 0;
-  $("#weeklyChart").innerHTML = days.map(key => {
+  $("#weeklyChart").innerHTML = days.map((key, dayIndex) => {
     const date = dateFromKey(key);
     const cardioDaySeconds = cardioSecondsByDay.get(key) || 0;
     const sleepResult = sleepResultsByDay.get(key);
+    const dayTaskStat = taskStats.byWeekday[dayIndex] || { total: 0, completed: 0 };
     cardioCumulativeSeconds += cardioDaySeconds;
     const daySteps = stepsByDay.get(key) || 0;
-    const score = momentumFilter === "cardio" && stepsGoal
-      ? Math.round(Math.min(1, daySteps / stepsGoal) * 100)
+    const score = momentumFilter === "tasks"
+      ? (dayTaskStat.total > 0 ? Math.round((dayTaskStat.completed / dayTaskStat.total) * 100) : 0)
+      : momentumFilter === "cardio" && stepsGoal
+        ? Math.round(Math.min(1, daySteps / stepsGoal) * 100)
       : momentumFilter === "cardio" && cardioGoal
         ? Math.round(Math.min(1, cardioDaySeconds / (cardioGoal * 60)) * 100)
       : momentumFilter === "sleep" && sleepGoal
@@ -898,7 +991,16 @@ function renderWeeklyChart() {
     let barMarkup = `<span class="bar-well"><i class="bar-fill" style="height:${score}%"></i></span>`;
     let progressDescription = `${score}% complete`;
     let valueLabel = `${score}%`;
-    if (momentumFilter === "nutrition") {
+    if (momentumFilter === "tasks") {
+      if (dayTaskStat.total > 0) {
+        progressDescription = `${dayTaskStat.completed} of ${dayTaskStat.total} calendar tasks completed, ${score}% complete`;
+        valueLabel = `${dayTaskStat.completed}/${dayTaskStat.total}`;
+      } else {
+        progressDescription = "No calendar tasks scheduled";
+        valueLabel = "—";
+      }
+      barMarkup = `<span class="bar-well"><i class="bar-fill tasks-bar-fill" style="height:${score}%;${dayTaskStat.completed ? "" : "min-height:0"}"></i></span>`;
+    } else if (momentumFilter === "nutrition") {
       const totals = nutritionTotals(key);
       const nutrientProgress = nutritionGoalKeys.map(key => {
         const goal = Number(state.nutritionGoal?.[key]) || 0;
@@ -2766,6 +2868,7 @@ function showView(viewId, updateHistory = true) {
   if (viewId === "cardioView") visitCardio();
   if (viewId === "timersView" && !cardioData) loadCardio();
   if (viewId === "timersView" && !sleepData) loadSleep();
+  if (viewId === "timersView") loadMomentumCalendarWeek(momentumWeekOffset);
   if (viewId === "sleepView") visitSleep();
   if (viewId === "financesView") visitFinances();
   if (viewId === "trendsView") visitTrends();
@@ -3872,12 +3975,14 @@ $("#momentumPreviousWeek").addEventListener("click", () => {
   momentumWeekOffset = -1;
   visibleDay = addCalendarDays(visibleDay, -7);
   renderTimers();
+  loadMomentumCalendarWeek(-1);
 });
 
 $("#momentumCurrentWeek").addEventListener("click", () => {
   momentumWeekOffset = 0;
   visibleDay = dayKey();
   renderTimers();
+  loadMomentumCalendarWeek(0);
 });
 
 $("#habitGrid").addEventListener("pointerdown", event => {
@@ -4569,7 +4674,10 @@ function updateCalendarTouchEditUI() {
   const label = $("#calendarTouchEditButtonLabel");
   const container = $("#calendarWeekContainer");
   if (!touch) calendarTouchEditMode = false;
-  if (button) button.setAttribute("aria-pressed", String(calendarTouchEditMode));
+  if (button) {
+    button.hidden = !touch;
+    button.setAttribute("aria-pressed", String(calendarTouchEditMode));
+  }
   if (label) label.textContent = calendarTouchEditMode ? "Done" : "Edit";
   if (container) {
     container.classList.toggle("is-touch-readonly", touch && !calendarTouchEditMode);
@@ -4791,6 +4899,9 @@ async function loadCalendarWeek(offset = calendarWeekOffset) {
   }
   try {
     calendarWeekData = await window.tempoServer.getCalendarWeek(calendarWeekOffset);
+    if (calendarWeekOffset === 0 || calendarWeekOffset === -1) {
+      momentumCalendarWeeks.set(calendarWeekOffset, calendarWeekData);
+    }
   } catch (error) {
     toast(error.message || "Could not load calendar.");
   } finally {
@@ -5173,6 +5284,9 @@ function upsertLocalCalendarTask(task) {
   const index = calendarWeekData.tasks.findIndex(item => item.id === task.id);
   if (index >= 0) calendarWeekData.tasks[index] = task;
   else calendarWeekData.tasks.push(task);
+  if (calendarWeekOffset === 0 || calendarWeekOffset === -1) {
+    momentumCalendarWeeks.set(calendarWeekOffset, calendarWeekData);
+  }
   invalidateCalendarTimelineCache();
 }
 
@@ -5648,6 +5762,9 @@ $("#deleteCalendarTaskButton").addEventListener("click", () => {
       await window.tempoServer.deleteCalendarTask(task.id);
       if (calendarWeekData) {
         calendarWeekData.tasks = calendarWeekData.tasks.filter(item => item.id !== task.id);
+        if (calendarWeekOffset === 0 || calendarWeekOffset === -1) {
+          momentumCalendarWeeks.set(calendarWeekOffset, calendarWeekData);
+        }
       }
       invalidateCalendarTimelineCache();
       if (calendarMode === "timeline") await loadCalendarTimeline({ force: true });

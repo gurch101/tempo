@@ -14,7 +14,7 @@
     <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="stylesheet" href="/styles.css?v=126" />
+    <link rel="stylesheet" href="/styles.css?v=128" />
   </head>
   <body>
     <div class="offline-banner" role="status">Tempo is offline. New changes are paused until you reconnect and reload.</div>
@@ -48,11 +48,12 @@
               <p class="eyebrow" id="momentumWeekLabel">THIS WEEK</p>
               <div class="heading-with-tooltip">
                 <h2 id="weeklyHeading">Momentum</h2>
-                <span class="info-tooltip"><button type="button" aria-label="About Momentum"><i data-lucide="info" aria-hidden="true">i</i></button><span role="tooltip">Your daily score is the average progress across habits, nutrition goals, cardio, and sleep.</span></span>
+                <span class="info-tooltip"><button type="button" aria-label="About Momentum"><i data-lucide="info" aria-hidden="true">i</i></button><span role="tooltip">Your daily score is the average progress across habits, calendar tasks, nutrition goals, cardio, and sleep.</span></span>
               </div>
               <div class="momentum-tabs" id="momentumTabs" role="tablist" aria-label="Momentum category">
                 <button type="button" role="tab" data-momentum-filter="all" aria-selected="true">All</button>
                 <button type="button" role="tab" data-momentum-filter="habits" aria-selected="false">Habits</button>
+                <button type="button" role="tab" data-momentum-filter="tasks" aria-selected="false" hidden>Tasks</button>
                 <button type="button" role="tab" data-momentum-filter="nutrition" aria-selected="false" hidden>Nutrition</button>
                 <button type="button" role="tab" data-momentum-filter="cardio" aria-selected="false" hidden>Cardio</button>
                 <button type="button" role="tab" data-momentum-filter="sleep" aria-selected="false" hidden>Sleep</button>
@@ -70,6 +71,9 @@
                 <span style="--nutrient-color:#6558d3"><i></i>Protein</span>
                 <span style="--nutrient-color:#d94f8a"><i></i>Fats</span>
                 <span style="--nutrient-color:#16a085"><i></i>Fibre</span>
+              </div>
+              <div class="momentum-cardio-summary" id="momentumTasksSummary" hidden>
+                <div class="momentum-zone2-progress momentum-tasks-progress" id="momentumTasksProgressWrap"><span><span id="momentumTasksWeekLabel">Tasks this week</span><strong id="momentumTasksProgress">0 / 0 tasks</strong></span><i role="progressbar" aria-label="Weekly completed calendar tasks" aria-valuemin="0"><b id="momentumTasksProgressFill"></b></i></div>
               </div>
               <div class="momentum-cardio-summary" id="momentumCardioSummary" hidden>
                 <div class="momentum-zone2-progress" id="momentumCardioZone2" hidden><span><span id="momentumCardioWeekLabel">Zone 2 this week</span><strong id="momentumCardioProgress">0 / 0 min</strong></span><i role="progressbar" aria-label="Weekly Zone 2 cardio goal" aria-valuemin="0"><b id="momentumCardioProgressFill"></b></i></div>
@@ -149,7 +153,7 @@
               <button type="button" id="currentCalendarWeek" hidden>This week</button>
             </div>
             <div class="calendar-toolbar-actions">
-              <button type="button" class="secondary-button calendar-touch-edit-button" id="calendarTouchEditButton" aria-pressed="false"><i data-lucide="pencil" aria-hidden="true">✎</i><span id="calendarTouchEditButtonLabel">Edit</span></button>
+              <button type="button" class="secondary-button calendar-touch-edit-button" id="calendarTouchEditButton" aria-pressed="false" hidden><i data-lucide="pencil" aria-hidden="true">✎</i><span id="calendarTouchEditButtonLabel">Edit</span></button>
               <button type="button" class="secondary-button calendar-week-note-button" id="calendarWeekNoteButton"><i data-lucide="sticky-note" aria-hidden="true">✎</i><span id="calendarWeekNoteButtonLabel">Weekly note</span></button>
             </div>
           </div>
@@ -730,6 +734,6 @@
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
     <script src="https://unpkg.com/lucide@1.28.0/dist/umd/lucide.js" referrerpolicy="no-referrer"></script>
     <script src="/vendor/qrcode.js?v=1"></script>
-    <script type="module" src="/api-client.js?v=78"></script>
+    <script type="module" src="/api-client.js?v=81"></script>
   </body>
 </html>
